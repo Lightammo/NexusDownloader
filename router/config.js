@@ -7,8 +7,13 @@ const path = require('path');
 
 const ROOT = __dirname;
 const REPO_ROOT = path.resolve(ROOT, '..');
-const DATA_DIR = path.join(ROOT, 'data');
-const DB_PATH = path.join(DATA_DIR, 'modtrace.db');
+// Tests and portable installs can point the whole data directory elsewhere.
+const DATA_DIR = process.env.MODTRACE_DATA_DIR
+  ? path.resolve(process.env.MODTRACE_DATA_DIR)
+  : path.join(ROOT, 'data');
+const DB_PATH = process.env.MODTRACE_DB_PATH
+  ? path.resolve(process.env.MODTRACE_DB_PATH)
+  : path.join(DATA_DIR, 'modtrace.db');
 const UI_DIR = path.join(ROOT, 'ui');
 const STATE_PATH = path.join(DATA_DIR, 'dropzone-state.json');
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');

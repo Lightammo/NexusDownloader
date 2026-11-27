@@ -64,9 +64,10 @@ td.actions button { padding: 3px 7px; font-size: 12px; margin-right: 4px; backgr
 td.actions button.del { color: var(--bad); border-color: rgba(233,177,179,.35); }
 .empty { text-align: center; color: var(--muted); padding: 26px; }
 .pill { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; white-space: nowrap; background: rgba(255,255,255,.055); color: var(--muted); }
-.pill.present, .pill.matched, .pill.done { background: rgba(117,164,128,.14); color: var(--good); }
+.pill.present, .pill.matched, .pill.done, .pill.completed { background: rgba(117,164,128,.14); color: var(--good); }
 .pill.missing, .pill.failed { background: rgba(190,116,120,.14); color: var(--bad); }
 .pill.pending, .pill.queued, .pill.running, .pill.stale, .pill.size, .pill.version, .pill.unchecked { background: rgba(193,138,75,.14); color: var(--accent-text); }
+.pill.dispatched { background: rgba(169,199,234,.14); color: var(--busy); }
 .kind { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; background: rgba(169,199,234,.13); color: var(--busy); }
 .kind.collection { background: rgba(193,138,75,.14); color: var(--accent-text); }
 .list-footer { padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 10px 10px; }
@@ -86,3 +87,40 @@ textarea { width: 100%; margin: 10px 0; font-family: Consolas, monospace; }
 .paid p { color: var(--muted); margin: 6px 0; }
 .toast { position: fixed; right: 20px; bottom: 20px; background: #0f1116; color: var(--ink); border: 1px solid var(--line-strong); padding: 10px 14px; border-radius: 8px; box-shadow: 0 10px 30px #0006; max-width: 420px; z-index: 20; }
 code { background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; }
+
+/* --- game-first library ------------------------------------------------- */
+.library { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 14px; align-items: start; }
+.games {
+  display: flex; flex-direction: column; gap: 3px; padding: 8px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  position: sticky; top: 12px; max-height: calc(100vh - 190px); overflow: auto;
+}
+.game {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--muted); text-align: left; font: inherit;
+}
+.game:hover { background: rgba(255,255,255,.05); color: var(--ink); }
+.game.active { background: rgba(193,138,75,.14); color: var(--accent-text); font-weight: 600; }
+.game-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-count { font-size: 12px; color: var(--faint); }
+.game-missing { font-size: 11px; color: var(--bad); background: rgba(190,116,120,.14); border-radius: 99px; padding: 1px 6px; }
+.library-main { min-width: 0; }
+.library-head { display: flex; justify-content: space-between; align-items: flex-start; margin: 4px 2px 8px; }
+.library-head h2 { margin: 0; font-size: 17px; }
+.library-head .hint { margin: 2px 0 0; }
+.tags-cell { max-width: 280px; }
+.tag {
+  display: inline-block; max-width: 210px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; vertical-align: bottom; padding: 1px 7px; margin: 0 4px 3px 0;
+  border-radius: 99px; font-size: 11px; background: rgba(169,199,234,.13); color: var(--busy);
+}
+.tag.more { background: rgba(255,255,255,.06); color: var(--faint); }
+.tag-integrity { margin-top: 3px; }
+.muted { color: var(--faint); font-size: 12px; }
+@media (max-width: 900px) {
+  .library { grid-template-columns: 1fr; }
+  .games { position: static; flex-direction: row; overflow-x: auto; max-height: none; }
+  .game { width: auto; }
+  .game-name { max-width: 160px; }
+}

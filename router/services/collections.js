@@ -6,6 +6,7 @@
 
 const { all, get, run } = require('../db.js');
 const core = require('../lib/core.js');
+const links = require('../lib/links.js');
 const indexer = require('./indexer.js');
 const NexusCollection = require('../../extension/lib/collection-utils.js');
 
@@ -100,7 +101,8 @@ function mergeDuplicateCollections() {
       if (collectionKey(row) !== known) continue;
       run('UPDATE OR IGNORE collection_files SET collection_id = ? WHERE collection_id = ?', [canonical.id, row.id]);
       run('DELETE FROM collection_files WHERE collection_id = ?', [row.id]);
-      run('UPDATE file_index SET collection = ? WHERE collection = ?', [canonical.id, row.id]);
+      links.renameCollection(row.id, canonical.id);
+      run('DELETE FROM collection_file_links WHERE collection_id = ?', [row.id]);
       run('DELETE FROM collection_meta WHERE id = ?', [row.id]);
       folded += 1;
       movedFiles += Number(row.file_count) || 0;
@@ -229,7 +231,7 @@ function importManifest(input) {
         core.text(pick(item, ['localFileId', 'local_file_id']))]
     );
   }
-  return { ok: true, id, name, imported: items.length };
+  return { ok: true, id, name, imported: items.length, linked: linkCollectionFiles(id) };
 }
 
 /** Import the official revision list for a collection URL and enrich matching
@@ -277,14 +279,17 @@ function applyLocalMatches(id, meta, items) {
   const lookup = buildLocalLookup(all('SELECT * FROM file_index'));
   const used = new Set();
   const now = Date.now();
+  const metaGame = core.text(meta && meta.gameDomain).toLowerCase();
   let matchedLocal = 0;
   let enrichedFields = 0;
 
   for (const item of Array.isArray(items) ? items : []) {
     const local = findLocalForItem(item, lookup, used);
-    if (local) used.add(core.fileKey(local.mod_id, local.file_id));
+    if (local) used.add(core.resourceKey(local.game_domain, local.mod_id, local.file_id));
     const modId = core.text(pick(item, ['modId', 'mod_id']));
     const fileId = core.text(pick(item, ['fileId', 'file_id']));
+    const version = core.text(item && item.version);
+    const itemGame = core.text(item && (item.gameDomain || item.game_domain)).toLowerCase() || metaGame;
     run(
       `INSERT INTO collection_files
         (collection_id, collection_name, mod_id, file_id, filename, version, mod_name, updated_at,
@@ -298,7 +303,7 @@ function applyLocalMatches(id, meta, items) {
          local_mod_id = excluded.local_mod_id, local_file_id = excluded.local_file_id`,
       [id, meta.name + ' [' + meta.slug + ']', modId, fileId,
         core.text(pick(item, ['uri', 'filename', 'fileName'])),
-        core.text(item.version), core.text(pick(item, ['modName', 'mod_name'])), now,
+        version, core.text(pick(item, ['modName', 'mod_name'])), now,
         core.text(meta.gameId || pick(item, ['gameId', 'game_id'])),
         core.text(meta.gameDomain || pick(item, ['gameDomain', 'game_domain'])),
         core.text(item.author), Number(pick(item, ['sizeBytes', 'size_bytes'])) || 0,
@@ -307,24 +312,41 @@ function applyLocalMatches(id, meta, items) {
     );
     if (!local) continue;
     matchedLocal += 1;
-    const before = [local.mod_name, local.game, local.author, local.version, local.mod_page, local.official_mod_id, local.official_file_id].join('|');
-    const values = [core.text(pick(item, ['modName', 'mod_name'])), core.text(meta.gameDomain),
-      core.text(item.author), core.text(item.version), core.text(pick(item, ['pageUrl', 'page_url'])), modId, fileId];
+    const targetGame = itemGame || core.text(local.game_domain);
+    const before = [local.mod_name, local.author, local.version, local.mod_page, local.official_mod_id, local.official_file_id].join('|');
+    const conflict = targetGame && targetGame !== core.text(local.game_domain) &&
+      get('SELECT 1 AS hit FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+        targetGame, local.mod_id, local.file_id
+      ]);
     run(
       `UPDATE file_index SET
          mod_name = CASE WHEN ? <> '' THEN ? ELSE mod_name END,
-         game = CASE WHEN ? <> '' THEN ? ELSE game END,
          author = CASE WHEN ? <> '' THEN ? ELSE author END,
          version = CASE WHEN ? <> '' THEN ? ELSE version END,
          mod_page = CASE WHEN ? <> '' THEN ? ELSE mod_page END,
+         game_domain = CASE WHEN ? <> '' AND ? = 0 THEN ? ELSE game_domain END,
          size = CASE WHEN size > 0 THEN size ELSE ? END,
-         official_mod_id = ?, official_file_id = ?, collection = ?, updated_at = ?
-       WHERE mod_id = ? AND file_id = ?`,
-      [values[0], values[0], values[1], values[1], values[2], values[2], values[3], values[3],
-        values[4], values[4], Number(pick(item, ['sizeBytes', 'size_bytes'])) || 0,
-        modId, fileId, id, now, local.mod_id, local.file_id]
+         official_mod_id = ?, official_file_id = ?, updated_at = ?
+       WHERE game_domain = ? AND mod_id = ? AND file_id = ?`,
+      [core.text(pick(item, ['modName', 'mod_name'])), core.text(pick(item, ['modName', 'mod_name'])),
+        core.text(item.author), core.text(item.author),
+        version, version,
+        core.text(pick(item, ['pageUrl', 'page_url'])), core.text(pick(item, ['pageUrl', 'page_url'])),
+        targetGame, conflict ? 1 : 0, targetGame,
+        Number(pick(item, ['sizeBytes', 'size_bytes'])) || 0,
+        modId, fileId, now,
+        local.game_domain, local.mod_id, local.file_id]
     );
-    if (before !== values.join('|')) enrichedFields += 1;
+    links.upsertLink({
+      collectionId: id,
+      gameDomain: targetGame,
+      modId: local.mod_id,
+      fileId: local.file_id,
+      revisionRequired: version,
+      manifestVersion: version
+    });
+    if (before !== [core.text(item.modName || item.mod_name), core.text(item.author), version,
+      core.text(pick(item, ['pageUrl', 'page_url'])), modId, fileId].join('|')) enrichedFields += 1;
   }
   return {
     matchedLocal,
@@ -380,6 +402,21 @@ function list() {
       GROUP BY collection_id
       ORDER BY updated_at DESC`
   ).filter((row) => !known.has(row.id));
+  const legacyIds = new Set(legacy.map((row) => row.id));
+  // Collections that exist only as folder tags (never imported) still show up,
+  // because the library uses them as labels rather than ownership.
+  const tagOnly = links.collectionGroups()
+    .filter((row) => !known.has(row.id) && !legacyIds.has(row.id))
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      total: row.total,
+      revision: 0,
+      gameDomain: row.gameDomain,
+      pageUrl: '',
+      updatedAt: 0,
+      source: 'folder'
+    }));
   return dedupedRows.concat(legacy).map((row) => ({
     id: row.id,
     name: row.name || row.id,
@@ -389,7 +426,7 @@ function list() {
     pageUrl: core.text(row.page_url),
     updatedAt: Number(row.updated_at) || 0,
     source: known.has(row.id) ? 'nexus' : 'manifest'
-  }));
+  })).concat(tagOnly);
 }
 
 function items(id) {
@@ -401,34 +438,62 @@ function items(id) {
 function buildLocalLookup(rows) {
   const byFilename = new Map();
   const byOfficial = new Map();
-  const byMod = new Map();
   const byLocalKey = new Map();
+  const byOfficialLoose = new Map();
+  const byLocalLoose = new Map();
+  const byMod = new Map();
+  const byModLoose = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
+    const game = core.text(row.game_domain).toLowerCase();
     const nameKey = normalizedName(row.filename);
     if (nameKey && !byFilename.has(nameKey)) byFilename.set(nameKey, row);
-    const officialKey = core.fileKey(row.official_mod_id, row.official_file_id);
-    if (row.official_mod_id && row.official_file_id && !byOfficial.has(officialKey)) byOfficial.set(officialKey, row);
+    const localKey = core.resourceKey(game, row.mod_id, row.file_id);
+    byLocalKey.set(localKey, row);
+    byLocalLoose.set(core.text(row.mod_id) + ':' + core.text(row.file_id), row);
+    if (row.official_mod_id && row.official_file_id) {
+      const officialKey = core.resourceKey(game, row.official_mod_id, row.official_file_id);
+      if (!byOfficial.has(officialKey)) byOfficial.set(officialKey, row);
+      const looseOfficial = core.text(row.official_mod_id) + ':' + core.text(row.official_file_id);
+      if (!byOfficialLoose.has(looseOfficial)) byOfficialLoose.set(looseOfficial, row);
+    }
     const modId = core.text(row.mod_id);
     if (/^\d+$/.test(modId)) {
-      if (!byMod.has(modId)) byMod.set(modId, []);
-      byMod.get(modId).push(row);
+      const modKey = game + '|' + modId;
+      if (!byMod.has(modKey)) byMod.set(modKey, []);
+      byMod.get(modKey).push(row);
+      if (!byModLoose.has(modId)) byModLoose.set(modId, []);
+      byModLoose.get(modId).push(row);
     }
-    byLocalKey.set(core.fileKey(row.mod_id, row.file_id), row);
   }
-  return { byFilename, byOfficial, byMod, byLocalKey };
+  return { byFilename, byOfficial, byLocalKey, byOfficialLoose, byLocalLoose, byMod, byModLoose };
 }
 
 function findLocalForItem(item, lookup, used) {
+  const game = core.text(item && (item.gameDomain || item.game_domain || item.game)).toLowerCase();
+  const modId = core.text(pick(item, ['modId', 'mod_id']));
+  const fileId = core.text(pick(item, ['fileId', 'file_id']));
+  const localMod = core.text(pick(item, ['localModId', 'local_mod_id']));
+  const localFile = core.text(pick(item, ['localFileId', 'local_file_id']));
   const nameKey = normalizedName(pick(item, ['uri', 'filename', 'fileName', 'file_name']));
-  const officialKey = core.fileKey(pick(item, ['modId', 'mod_id']), pick(item, ['fileId', 'file_id']));
-  const localKey = core.fileKey(pick(item, ['localModId', 'local_mod_id']), pick(item, ['localFileId', 'local_file_id']));
+
   // Exact filename / stored local key is decisive. It must win even if a
   // previous manifest row happened to fall back to the same mod id.
-  const exact = lookup.byLocalKey.get(localKey) || lookup.byFilename.get(nameKey) || lookup.byOfficial.get(officialKey);
+  const exact = (localMod && localFile && lookup.byLocalKey.get(core.resourceKey(game, localMod, localFile))) ||
+    lookup.byFilename.get(nameKey) ||
+    (modId && fileId && lookup.byOfficial.get(core.resourceKey(game, modId, fileId)));
   if (exact) return exact;
-  const modId = core.text(pick(item, ['modId', 'mod_id']));
-  const byMod = lookup.byMod.get(modId) || [];
-  return byMod.find((row) => !used || !used.has(core.fileKey(row.mod_id, row.file_id))) || null;
+
+  // Extension rows can omit the game; use the loose (mod, file) maps then.
+  if (!game) {
+    const loose = (localMod && localFile && lookup.byLocalLoose.get(localMod + ':' + localFile)) ||
+      (modId && fileId && lookup.byOfficialLoose.get(modId + ':' + fileId));
+    if (loose) return loose;
+  }
+
+  const pool = game
+    ? (lookup.byMod.get(game + '|' + modId) || [])
+    : (lookup.byModLoose.get(modId) || []);
+  return pool.find((row) => !used || !used.has(core.resourceKey(row.game_domain, row.mod_id, row.file_id))) || null;
 }
 
 function integrityOf(item, row) {
@@ -455,7 +520,7 @@ function integrityMap() {
   for (const item of manifest) {
     const row = findLocalForItem(item, lookup, null);
     if (!row) continue;
-    map.set(core.fileKey(row.mod_id, row.file_id), integrityOf(item, row));
+    map.set(core.resourceKey(row.game_domain, row.mod_id, row.file_id), integrityOf(item, row));
   }
   return map;
 }
@@ -473,8 +538,9 @@ async function check(id) {
   };
   for (const item of manifest) {
     const row = findLocalForItem(item, lookup, used);
-    if (row) used.add(core.fileKey(row.mod_id, row.file_id));
+    if (row) used.add(core.resourceKey(row.game_domain, row.mod_id, row.file_id));
     const entry = {
+      gameDomain: core.text(item.game_domain) || core.text(row && row.game_domain),
       modId: core.text(pick(item, ['mod_id', 'modId'])),
       fileId: core.text(pick(item, ['file_id', 'fileId'])),
       modName: core.text(pick(item, ['mod_name', 'modName'])) || core.text(row && row.mod_name),
@@ -512,6 +578,53 @@ async function check(id) {
   };
 }
 
+/** Turn one collection's manifest rows into tag rows for local files only. */
+function linkCollectionFiles(collectionId) {
+  const meta = resolveMeta(collectionId);
+  const id = meta ? meta.id : core.text(collectionId);
+  const game = core.text(meta && meta.game_domain).toLowerCase();
+  const rows = all('SELECT * FROM collection_files WHERE collection_id = ?', [id]);
+  const lookup = buildLocalLookup(all('SELECT * FROM file_index'));
+  let linked = 0;
+  for (const item of rows) {
+    const local = findLocalForItem(
+      Object.assign({}, item, { gameDomain: core.text(item.game_domain) || game }),
+      lookup,
+      null
+    );
+    if (!local) continue;
+    links.upsertLink({
+      collectionId: id,
+      gameDomain: local.game_domain || core.text(item.game_domain) || game,
+      modId: local.mod_id,
+      fileId: local.file_id,
+      revisionRequired: core.text(item.version),
+      manifestVersion: core.text(item.version)
+    });
+    linked += 1;
+  }
+  return linked;
+}
+
+function linkAllCollectionFiles() {
+  const ids = all('SELECT DISTINCT collection_id FROM collection_files').map((row) => row.collection_id);
+  let linked = 0;
+  for (const id of ids) linked += linkCollectionFiles(id);
+  return { collections: ids.length, linked };
+}
+
+/** Local files tagged with this collection (already de-duplicated by the key). */
+function filesOf(collectionId) {
+  return all(
+    `SELECT fi.* FROM file_index fi
+       JOIN collection_file_links l
+         ON l.game_domain = fi.game_domain AND l.mod_id = fi.mod_id AND l.file_id = fi.file_id
+      WHERE l.collection_id = ?
+      ORDER BY fi.downloaded_at DESC`,
+    [core.text(collectionId)]
+  );
+}
+
 module.exports = {
   importManifest,
   importFromUrl,
@@ -520,6 +633,9 @@ module.exports = {
   parseCollectionInput,
   canonicalId,
   mergeDuplicateCollections,
+  linkCollectionFiles,
+  linkAllCollectionFiles,
+  filesOf,
   list,
   items,
   check,

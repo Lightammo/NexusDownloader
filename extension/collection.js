@@ -664,10 +664,13 @@
   function syncTaskToRouter(kind, keys, status, done) {
     const MT = globalThis.ModTrace;
     if (!MT || !MT.syncTask) return Promise.resolve();
-    const items = kind === 'collection'
+    // The full item list is only sent when the batch starts; progress updates
+    // must not re-register hundreds of file tasks on every file.
+    const includeItems = kind === 'collection' && (!status || status === 'queued');
+    const items = includeItems
       ? keys.map((key) => state.byKey.get(key)).filter(Boolean).map((item) => ({
         modId: item.modId, fileId: item.fileId, modName: item.modName,
-        version: item.version, sizeBytes: item.sizeBytes, uri: item.uri
+        version: item.version, sizeBytes: item.sizeBytes, uri: item.uri, pageUrl: item.pageUrl
       }))
       : [];
     const first = kind === 'mod' && keys.length ? state.byKey.get(keys[0]) : null;
@@ -675,7 +678,15 @@
       id: state.taskId || undefined,
       kind,
       status: status || 'queued',
-      collectionId: state.meta ? state.meta.slug : '',
+      // The router derives the canonical collection id from (game, slug).
+      collection: state.meta ? {
+        id: state.meta.id,
+        slug: state.meta.slug,
+        name: state.meta.name,
+        gameId: state.meta.gameId,
+        gameDomain: state.meta.gameDomain,
+        revision: state.meta.revision
+      } : undefined,
       collectionName: state.meta ? state.meta.name : '',
       gameDomain: state.meta ? state.meta.gameDomain : '',
       total: kind === 'collection' ? keys.length : 1,
@@ -1650,7 +1661,9 @@
           key: item.key,
           fileId: item.fileId,
           gameId: item.gameId,
+          gameDomain: state.meta ? state.meta.gameDomain : '',
           modId: item.modId,
+          version: item.version,
           referrer: location.href
         });
 

@@ -31,7 +31,5 @@ const check = (names, subdir) => call('/check', { subdir: subdir || '', names: n
 // The bridge's reg.exe query can take ~5s on a large history before it returns
 // its partial result; wait long enough to actually receive those records.
 const idmHistory = (force) => call('/idmHistory', { force: !!force }, 15000);
-const download = (input) => call('/download', input, 5000);
-const openFolder = (subdir) => call('/openFolder', { subdir: subdir || '' }, 3000);
 
-module.exports = { call, ping, check, idmHistory, download, openFolder };
+module.exports = { call, ping, check, idmHistory };

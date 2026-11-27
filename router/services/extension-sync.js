@@ -1,12 +1,15 @@
 'use strict';
 
-/** Data pushed by the browser extension from a Collection page.
- *  The extension runs inside Nexus with a valid session, so its normalized
- *  revision rows are evidence. Nothing here guesses ids or reads Vortex. */
+/** Data pushed by the browser extension. The extension runs inside Nexus with
+ *  a valid session, so its normalized rows are evidence: nothing here guesses
+ *  ids or reads Vortex.
+ *
+ *  Collections are tags. Download work is tracked per file in file_tasks. */
 
 const { all, get, run } = require('../db.js');
 const core = require('../lib/core.js');
 const collections = require('./collections.js');
+const fileTasks = require('./file-tasks.js');
 
 function parseJson(value) {
   try {
@@ -31,6 +34,19 @@ function taskRow(row) {
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
     payload: parseJson(row.payload)
+  };
+}
+
+function canonicalCollection(input) {
+  const meta = (input && input.collection) || {};
+  const slug = core.text(meta.slug);
+  if (!slug) return { id: core.text(input && input.collectionId), name: core.text(input && input.collectionName) };
+  const name = core.text(meta.name) || slug;
+  return {
+    id: collections.canonicalId({ name, slug }),
+    name,
+    gameDomain: core.text(meta.gameDomain).toLowerCase(),
+    revision: Number(meta.revision) || 0
   };
 }
 
@@ -120,13 +136,15 @@ function syncCollection(input) {
     modMeta += 1;
   }
 
-  // A page-side revision can also recover local file ids; merge aliases first.
+  // A page-side revision can also recover local file ids; merge aliases first,
+  // then turn the manifest into per-file tags.
   const dedupe = require('./indexer.js').canonicalizeIndex();
-  return { ok: true, id, items: files, modMeta, dedupe, source: 'extension' };
+  const linked = collections.linkCollectionFiles(id);
+  return { ok: true, id, items: files, modMeta, linked, dedupe, source: 'extension' };
 }
 
 /** Create or update a download task. Kind is explicit: 'mod' or 'collection'. */
-function recordTask(input) {
+async function recordTask(input) {
   const body = input || {};
   const kind = body.kind === 'collection' ? 'collection' : 'mod';
   const item = (body.item && typeof body.item === 'object') ? body.item : {};
@@ -138,9 +156,11 @@ function recordTask(input) {
     return { ok: false, error: 'Collection 任务需要 collection 信息' };
   }
 
+  const canonical = canonicalCollection(body);
+  const gameDomain = core.text(body.gameDomain || collection.gameDomain).toLowerCase();
   const now = Date.now();
   const id = core.text(body.id) || (kind === 'collection'
-    ? 'collection:' + core.text(collection.slug || collection.name) + ':' + core.text(collection.revision) + ':' + now
+    ? 'collection:' + core.text(collection.slug || canonical.id) + ':' + core.text(collection.revision) + ':' + now
     : 'mod:' + modId + ':' + fileId + ':' + now);
   const existing = taskRow(get('SELECT * FROM tasks WHERE id = ?', [id]));
   const payload = Object.assign({}, existing && existing.payload, body.payload || {});
@@ -154,6 +174,7 @@ function recordTask(input) {
   if (!body.status && total > 0 && done >= total) status = 'done';
   else if (!body.status && done > 0) status = 'running';
 
+  // Legacy aggregate row: kept so an older extension build still shows up.
   run(
     `INSERT INTO tasks
       (id, kind, status, collection_id, collection_name, game_domain, total, done, created_at, updated_at, payload)
@@ -163,17 +184,51 @@ function recordTask(input) {
       collection_id = excluded.collection_id, collection_name = excluded.collection_name,
       game_domain = excluded.game_domain, total = excluded.total, done = excluded.done,
       updated_at = excluded.updated_at, payload = excluded.payload`,
-    [id, kind, status,
-      core.text(body.collectionId || collection.id || (existing && existing.collectionId)),
-      core.text(body.collectionName || collection.name || (existing && existing.collectionName)),
-      core.text(body.gameDomain || collection.gameDomain || (existing && existing.gameDomain)),
+    [id, kind, status, canonical.id, canonical.name || core.text(body.collectionName),
+      gameDomain || canonical.gameDomain || (existing && existing.gameDomain),
       total, done, (existing && existing.createdAt) || now, now, JSON.stringify(payload)]
   );
-  return { ok: true, task: taskRow(get('SELECT * FROM tasks WHERE id = ?', [id])) };
+
+  const entries = kind === 'collection'
+    ? (Array.isArray(body.items) ? body.items : [])
+    : [Object.keys(item).length
+        ? item
+        : { modId, fileId, filename: core.text(body.filename), version: core.text(body.version) }];
+
+  const tasks = [];
+  for (const entry of entries) {
+    const task = await fileTasks.ensureFileTask(entry, gameDomain, kind === 'collection' ? canonical.id : '');
+    if (task) tasks.push(task);
+  }
+
+  // A single-file report can also carry the dispatch moment. Collection
+  // batches are marked per file by /api/index/note-dispatched instead.
+  if (kind === 'mod' && tasks[0]) {
+    if (body.status === 'completed') {
+      fileTasks.markCompleted(tasks[0].game_domain, tasks[0].mod_id, tasks[0].file_id);
+    } else if (body.status === 'dispatched' || body.status === 'done') {
+      fileTasks.markDispatched(tasks[0].game_domain, tasks[0].mod_id, tasks[0].file_id, {
+        filename: core.text(item.filename || body.filename),
+        version: core.text(item.version || body.version)
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    task: taskRow(get('SELECT * FROM tasks WHERE id = ?', [id])),
+    fileTasks: tasks.map((task) => ({
+      gameDomain: task.game_domain,
+      modId: task.mod_id,
+      fileId: task.file_id,
+      status: task.status
+    }))
+  };
 }
 
-function listTasks() {
-  return all('SELECT * FROM tasks ORDER BY updated_at DESC LIMIT 200').map(taskRow);
+/** File-level task list (the UI reads this); legacy rows are not exposed. */
+function listTasks(filters) {
+  return fileTasks.listTasks(filters);
 }
 
 module.exports = { syncCollection, recordTask, listTasks };

@@ -13,6 +13,7 @@ const cfg = require('./config.js');
 const { run } = require('./db.js');
 const bridge = require('./lib/bridge-client.js');
 const core = require('./lib/core.js');
+const links = require('./lib/links.js');
 const indexer = require('./services/indexer.js');
 const visits = require('./services/visits.js');
 const collections = require('./services/collections.js');
@@ -20,6 +21,7 @@ const dropzone = require('./services/dropzone.js');
 const metadata = require('./services/metadata.js');
 const archiveMeta = require('./services/archive-meta.js');
 const extensionSync = require('./services/extension-sync.js');
+const fileTasks = require('./services/file-tasks.js');
 
 const MAX_BODY = 2 * 1024 * 1024;
 const startTime = Date.now();
@@ -78,6 +80,30 @@ function serveUi(res, urlPath) {
   } catch (_) {
     writeJson(res, 404, { ok: false, error: 'not found' });
   }
+}
+
+function buildGames(rows, names) {
+  const map = new Map();
+  for (const row of rows) {
+    const key = core.text(row.game_domain).toLowerCase();
+    const current = map.get(key) || {
+      gameDomain: key,
+      gameName: names.get(key) || (key || '未识别游戏'),
+      total: 0,
+      present: 0,
+      pending: 0,
+      missing: 0,
+      lastDownloadedAt: 0
+    };
+    current.total += 1;
+    if (row.status === 'present') current.present += 1;
+    else if (row.status === 'pending') current.pending += 1;
+    else if (row.status === 'missing') current.missing += 1;
+    current.lastDownloadedAt = Math.max(current.lastDownloadedAt, Number(row.downloaded_at) || 0);
+    map.set(key, current);
+  }
+  return Array.from(map.values())
+    .sort((a, b) => (b.total - a.total) || String(a.gameName).localeCompare(String(b.gameName)));
 }
 
 const server = http.createServer(async (req, res) => {
@@ -163,36 +189,55 @@ const server = http.createServer(async (req, res) => {
 
     // ---- phase 1: index + dedupe -----------------------------------------
     if (req.method === 'GET' && route === '/api/index') {
-      await indexer.verifyAll();
+      const allRows = indexer.deduped();
+      const names = fileTasks.gameNames();
+      const games = buildGames(allRows, names);
       const declared = collections.list();
-      const known = new Set(declared.map((item) => item.id));
-      const derived = indexer.collectionNames().filter((item) => !known.has(item.id));
       const integrity = collections.integrityMap();
-      const files = indexer.list(url.searchParams.get('q'), url.searchParams.get('collection')).map((row) => {
+      const tagMap = links.tagsByFile();
+      const gameParam = url.searchParams.has('game')
+        ? (url.searchParams.get('game') === '_none_' ? '' : url.searchParams.get('game'))
+        : null;
+      const files = indexer.list(
+        url.searchParams.get('q'),
+        url.searchParams.get('collection'),
+        gameParam,
+        url.searchParams.get('status')
+      ).map((row) => {
         const metaId = core.text(row.official_mod_id) || row.mod_id;
-        const meta = metadata.forIndexRow({ mod_id: metaId });
+        const meta = metadata.forIndexRow({ mod_id: metaId, game_domain: row.game_domain });
+        const gameDomain = core.text(row.game_domain) || core.text(meta && meta.game_domain);
         const enriched = meta ? {
           mod_name: meta.name || row.mod_name,
           // A Collection pins a specific file version, which is more precise
           // than the mod's current version from the public metadata endpoint.
           version: (row.official_mod_id && row.version) ? row.version : (meta.version || row.version),
           mod_version: meta.version || '',
-          game: meta.game_name || row.game,
-          game_domain: meta.game_domain || '',
+          game_name: meta.game_name || '',
           author: meta.author || row.author,
           summary: meta.summary || '',
           image: meta.image_path ? '/api/meta/image/' + path.basename(meta.image_path) : '',
           metadata: true
         } : {};
         return Object.assign({}, row, enriched, {
-          integrity: integrity.get(core.fileKey(row.mod_id, row.file_id)) || { kind: 'unchecked', label: '未核对' }
+          gameDomain,
+          gameName: names.get(core.text(gameDomain).toLowerCase()) ||
+            (gameDomain || '未识别游戏'),
+          sourceCollections: tagMap.get(core.resourceKey(row.game_domain, row.mod_id, row.file_id)) || [],
+          integrity: integrity.get(core.resourceKey(row.game_domain, row.mod_id, row.file_id)) || { kind: 'unchecked', label: '未核对' }
         });
       });
       return writeJson(res, 200, {
         ok: true,
         files,
-        collections: declared.concat(derived)
+        games,
+        collections: declared
       });
+    }
+
+    if (req.method === 'GET' && route === '/api/games') {
+      const names = fileTasks.gameNames();
+      return writeJson(res, 200, { ok: true, games: buildGames(indexer.deduped(), names) });
     }
 
     if (req.method === 'POST' && route === '/api/check-duplicate') {
@@ -205,9 +250,15 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'DELETE' && route === '/api/index') {
       const body = await readBody(req);
-      const result = run('DELETE FROM file_index WHERE mod_id = ? AND file_id = ?', [
-        String(body.modId || ''), String(body.fileId || '')
-      ]);
+      const hasGame = body.gameDomain !== undefined || body.game_domain !== undefined;
+      const game = core.text(body.gameDomain || body.game_domain).toLowerCase();
+      const result = hasGame
+        ? run('DELETE FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+          game, String(body.modId || ''), String(body.fileId || '')
+        ])
+        : run('DELETE FROM file_index WHERE mod_id = ? AND file_id = ?', [
+          String(body.modId || ''), String(body.fileId || '')
+        ]);
       return writeJson(res, 200, { ok: true, deleted: Number(result.changes) || 0 });
     }
 
@@ -230,7 +281,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && route === '/api/index/note-dispatched') {
       const body = await readBody(req);
       const file = indexer.upsert(Object.assign({}, body, { status: 'pending', downloadedAt: Date.now() }));
-      return writeJson(res, 200, { ok: true, file });
+      const task = fileTasks.markDispatched(file.game_domain, body.modId || file.mod_id, body.fileId || file.file_id, {
+        filename: file.filename,
+        size: file.size,
+        version: core.text(body.version),
+        sourceUrl: core.text(body.url)
+      });
+      return writeJson(res, 200, { ok: true, file, task });
     }
 
     if (req.method === 'POST' && route === '/api/index/sync') {
@@ -265,29 +322,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && route === '/api/tasks') {
-      return writeJson(res, 200, { ok: true, tasks: extensionSync.listTasks() });
+      const gameParam = url.searchParams.has('game')
+        ? (url.searchParams.get('game') === '_none_' ? '' : url.searchParams.get('game'))
+        : undefined;
+      return writeJson(res, 200, {
+        ok: true,
+        tasks: extensionSync.listTasks({ gameDomain: gameParam, status: url.searchParams.get('status') })
+      });
     }
 
     if (req.method === 'POST' && route === '/api/tasks') {
-      return writeJson(res, 200, extensionSync.recordTask(await readBody(req)));
+      return writeJson(res, 200, await extensionSync.recordTask(await readBody(req)));
+    }
+
+    if (req.method === 'GET' && route === '/api/tasks/stats') {
+      return writeJson(res, 200, { ok: true, games: fileTasks.statsByGame() });
     }
 
     if (req.method === 'POST' && route === '/api/index/verify') {
       return writeJson(res, 200, await indexer.verifyAll());
-    }
-
-    if (req.method === 'POST' && route === '/api/download') {
-      const body = await readBody(req);
-      const result = await bridge.download({
-        url: body.url,
-        filename: body.filename,
-        source: 'modtrace-ui',
-        onExisting: body.onExisting || 'skip'
-      });
-      if (result.ok && body.modId && body.fileId) {
-        indexer.upsert(Object.assign({}, body, { status: 'pending', downloadedAt: Date.now() }));
-      }
-      return writeJson(res, 200, Object.assign({ ok: !!result.ok }, result.data));
     }
 
     // ---- phase 2: browsing records ---------------------------------------
@@ -363,6 +416,7 @@ const pollTimer = setInterval(async () => {
   if (config.paused) return;
   try {
     await indexer.pollPending();
+    fileTasks.reconcile();
   } catch (_) {
     /* transient bridge/network issue: try again next tick */
   }
@@ -373,11 +427,17 @@ server.listen(cfg.PORT, cfg.HOST, () => {
   const cleaned = dropzone.startupClean();
   const dedupe = indexer.canonicalizeIndex();
   const collectionsMerged = collections.mergeDuplicateCollections();
+  const linked = collections.linkAllCollectionFiles();
+  const legacyTasks = fileTasks.migrateLegacyTasks();
+  const reconciled = fileTasks.reconcile();
   process.stdout.write(
     'ModTrace router ' + cfg.VERSION + ' listening on http://' + cfg.HOST + ':' + cfg.PORT +
     '/ (pid ' + process.pid + ', dropzone cleaned: ' + cleaned.removed +
     ', index merged: ' + dedupe.removed +
-    ', collections merged: ' + collectionsMerged.merged + ')\n'
+    ', collections merged: ' + collectionsMerged.merged +
+    ', links: ' + linked.linked +
+    ', legacy tasks: ' + legacyTasks.migrated +
+    ', reconciled: ' + reconciled.completed + ')\n'
   );
 });
 

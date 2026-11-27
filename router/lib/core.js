@@ -24,8 +24,19 @@ function isArchive(name) {
   return /\.(zip|7z|rar)$/i.test(text(name));
 }
 
-function fileKey(modId, fileId) {
-  return text(modId) + ':' + text(fileId);
+/**
+ * Global resource identity. Nexus mod ids are allocated per game, so the game
+ * domain must be part of the key; the same modId in two games is two mods.
+ */
+function resourceKey(gameDomain, modId, fileId) {
+  return text(gameDomain).toLowerCase() + '|' + text(modId) + ':' + text(fileId);
+}
+
+/** Empty game on either side means "unknown", which is allowed to match. */
+function gameMatch(left, right) {
+  const a = text(left).toLowerCase();
+  const b = text(right).toLowerCase();
+  return !a || !b || a === b;
 }
 
 function normalizeVersion(value) {
@@ -71,10 +82,13 @@ function mergeVisit(previous, incoming, nowMs, windowMs) {
 function indexIdentity(row) {
   const officialMod = text(row && row.official_mod_id);
   const officialFile = text(row && row.official_file_id);
-  if (officialMod && officialFile) return 'official:' + fileKey(officialMod, officialFile);
+  if (officialMod && officialFile) {
+    return 'official:' + resourceKey(row && row.game_domain, officialMod, officialFile);
+  }
+  // A physical archive is unique on disk, whichever game a row claims.
   const physical = text(row && (row.path || row.filename)).replace(/[\\/]+/g, '/').toLowerCase();
   if (physical) return 'file:' + physical + '|' + Number((row && row.size) || 0);
-  return 'key:' + fileKey(row && row.mod_id, row && row.file_id);
+  return 'key:' + resourceKey(row && row.game_domain, row && row.mod_id, row && row.file_id);
 }
 
 /** Prefer the row that carries the official key and the most evidence. */
@@ -87,17 +101,18 @@ function indexRowScore(row) {
   if (officialMod && officialFile && text(row.mod_id) === officialMod && text(row.file_id) === officialFile) score += 50;
   if (text(row.status) === 'present') score += 20;
   if (text(row.path)) score += 10;
-  for (const field of ['mod_name', 'game', 'author', 'version', 'mod_page']) {
+  if (text(row.game_domain)) score += 8;
+  for (const field of ['mod_name', 'author', 'version', 'mod_page']) {
     if (text(row[field])) score += 2;
   }
   return score;
 }
 
-/** Keep one row per (mod_id, file_id), then one row per downloaded archive. */
+/** Keep one row per (game, mod_id, file_id), then one row per archive. */
 function dedupeIndex(rows) {
   const byKey = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
-    const key = fileKey(row.mod_id, row.file_id);
+    const key = resourceKey(row.game_domain, row.mod_id, row.file_id);
     const current = byKey.get(key);
     if (!current || Number(row.updated_at || 0) >= Number(current.updated_at || 0)) byKey.set(key, row);
   }
@@ -118,22 +133,32 @@ function dedupeIndex(rows) {
  * Version mismatch is only reported when both sides have a version.
  */
 function compareManifest(items, indexRows) {
-  const byKey = new Map();
-  for (const row of dedupeIndex(indexRows)) byKey.set(fileKey(row.mod_id, row.file_id), row);
+  const exact = new Map();
+  const loose = new Map();
+  for (const row of dedupeIndex(indexRows)) {
+    const key = resourceKey(row.game_domain, row.mod_id, row.file_id);
+    if (!exact.has(key)) exact.set(key, row);
+    const looseKey = text(row.mod_id) + ':' + text(row.file_id);
+    if (!loose.has(looseKey)) loose.set(looseKey, row);
+  }
 
   const result = { missing: [], versionMismatch: [], present: [] };
   const seen = new Set();
   for (const item of Array.isArray(items) ? items : []) {
     const modId = text(item.modId || item.mod_id);
     const fileId = text(item.fileId || item.file_id);
-    const key = fileKey(modId, fileId);
+    const gameDomain = text(item.gameDomain || item.game_domain || item.game);
+    const key = resourceKey(gameDomain, modId, fileId);
     if (!modId || !fileId || seen.has(key)) continue;
     seen.add(key);
 
-    const row = byKey.get(key);
+    const row = gameDomain
+      ? exact.get(key)
+      : loose.get(text(modId) + ':' + text(fileId));
     const entry = {
       modId,
       fileId,
+      gameDomain: gameDomain || text(row && row.game_domain),
       modName: text(item.modName || item.name || (row && row.mod_name)),
       fileName: text(item.fileName || item.filename || (row && row.filename)),
       expectedVersion: normalizeVersion(item.version || (row && row.version)),
@@ -189,7 +214,7 @@ function duplicateVerdict(indexRow, diskInfo, idmMatch, nowMs) {
     };
   }
   if (row && row.status === 'missing') {
-    return { exists: false, path: '', version, source: 'stale-index', stale: false, downloadedAt: Number(row.downloaded_at) || 0 };
+    return { exists: false, path: '', version, source: 'stale-index', stale: false, downloadedAt: Number(row && row.downloaded_at) || 0 };
   }
   // A heartbeat so callers can tell the probe ran, without claiming existence.
   return { exists: false, path: '', version, source: 'none', stale: false, checkedAt: now };
@@ -200,7 +225,8 @@ module.exports = {
   driveRoot,
   sameDrive,
   isArchive,
-  fileKey,
+  resourceKey,
+  gameMatch,
   indexIdentity,
   indexRowScore,
   normalizeVersion,

@@ -12,9 +12,9 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('../config.js');
-const { all } = require('../db.js');
 const core = require('../lib/core.js');
 const indexer = require('./indexer.js');
+const collections = require('./collections.js');
 const NexusCollection = require('../../extension/lib/collection-utils.js');
 
 const COPY_WARNING = '因安全软件拦截使用了复制，会占用额外空间';
@@ -90,7 +90,11 @@ async function prepare(input) {
   const collectionId = core.text(input && (input.collectionId || input.collection));
   if (!collectionId) return { ok: false, error: '缺少 collectionId' };
 
-  const rows = core.dedupeIndex(indexer.deduped()).filter((row) => core.text(row.collection) === collectionId);
+  // Collection membership is a tag table now; source files are still the
+  // local archives it points at.
+  const rows = collections.filesOf(collectionId);
+  const meta = collections.list().find((item) => item.id === collectionId);
+  const folderName = NexusCollection.sanitizeSegment(meta ? meta.name : collectionId, 80) || 'Collection';
   const info = await indexer.ping();
   const files = [];
   const state = readState();
@@ -116,8 +120,7 @@ async function prepare(input) {
       continue;
     }
 
-    const folder = NexusCollection.sanitizeSegment(rows[0].collection || collectionId, 80) || 'Collection';
-    const destDir = path.join(root, folder);
+    const destDir = path.join(root, folderName);
     fs.mkdirSync(destDir, { recursive: true });
     index += 1;
     const dest = path.join(destDir, String(index).padStart(2, '0') + '_' + NexusCollection.sanitizeFilename(source.path.split(/[\\/]/).pop(), 160));

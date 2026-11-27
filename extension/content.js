@@ -932,9 +932,10 @@
         if (MT && MT.syncTask) {
           MT.syncTask({
             kind: 'mod',
-            status: 'done',
+            // Handed to IDM, not landed on disk: the router promotes it later.
+            status: 'dispatched',
             total: 1,
-            done: 1,
+            done: 0,
             gameDomain,
             item: {
               modId,

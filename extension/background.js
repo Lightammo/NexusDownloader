@@ -436,6 +436,17 @@ async function collectionSend(input) {
       message: '已交给 IDM（合集）',
       source: 'collection'
     });
+    // Index this file as pending and mark its file task dispatched; the router
+    // promotes it to "completed" only after the archive is really on disk.
+    callRouter('/api/index/note-dispatched', {
+      modId: String((input && input.modId) || ''),
+      fileId: String((input && input.fileId) || ''),
+      filename: response.filename || filename,
+      gameDomain: String((input && input.gameDomain) || ''),
+      version: String((input && input.version) || ''),
+      modPage: String((input && input.referrer) || ''),
+      url
+    }, 800).catch(() => {});
   }
 
   return response;
@@ -730,18 +741,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           // Fire-and-forget: let the router index this file once it lands.
           // A missing router must never delay or alter the IDM hand-off.
           if (ok && fileId) {
-            const settings = await getSettings();
-            if (settings.browseTracking !== false) {
-              callRouter('/api/index/note-dispatched', {
-                modId: String(message.modId || ''),
-                fileId,
-                filename: (response && response.filename) || filename,
-                game: String(message.gameDomain || ''),
-                modPage: String(message.referrer || ''),
-                version: String(message.version || ''),
-                url: String(message.url || '')
-              }, 800).catch(() => {});
-            }
+            callRouter('/api/index/note-dispatched', {
+              modId: String(message.modId || ''),
+              fileId,
+              filename: (response && response.filename) || filename,
+              gameDomain: String(message.gameDomain || ''),
+              modPage: String(message.referrer || ''),
+              version: String(message.version || ''),
+              url: String(message.url || '')
+            }, 800).catch(() => {});
           }
           sendResponse(response);
         })

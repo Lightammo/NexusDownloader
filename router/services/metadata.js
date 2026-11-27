@@ -44,11 +44,12 @@ async function discoverPairs(force) {
   const records = Array.isArray(history.data && history.data.records) ? history.data.records : [];
   const pairs = new Map();
   const domains = new Set();
-  // Vortex staging folders carry a game domain in the index. Those mods never
-  // appear in IDM/CDN history, so they need their own (gameId, modId) pairs.
+  // IDM/CDN history is the primary evidence. Locally indexed rows that already
+  // carry a game domain add their mod ids, but the game id itself is still
+  // resolved through the official API below (never guessed).
   const indexMods = new Map();
-  for (const row of all("SELECT mod_id, game FROM file_index WHERE game <> '' AND mod_id GLOB '[0-9]*'")) {
-    const domain = core.text(row.game).toLowerCase();
+  for (const row of all("SELECT mod_id, game_domain FROM file_index WHERE game_domain <> '' AND mod_id GLOB '[0-9]*'")) {
+    const domain = core.text(row.game_domain).toLowerCase();
     const modId = Number(row.mod_id);
     if (!domain || !modId) continue;
     if (!indexMods.has(domain)) indexMods.set(domain, new Set());
@@ -113,46 +114,6 @@ async function discoverPairs(force) {
     if (gameId && modId && !pairs.has(key)) pairs.set(key, { gameId, modId });
   }
   return { pairs: Array.from(pairs.values()), recordCount: records.length, connected: history.connected };
-}
-
-/** Known game ids from IDM history; used to probe indexed modIds by game. */
-async function knownGameIds(historyPairs) {
-  const ids = new Set(historyPairs.map((pair) => Number(pair.gameId)).filter(Boolean));
-  // A few games the library clearly belongs to even if IDM history lost the URL.
-  for (const domain of ['monsterhunterwilds', 'monsterhunterworld', 'monsterhunterrise', 'stellarblade']) {
-    try {
-      const response = await fetch(GRAPHQL_URL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          query: 'query GameByDomain($domainName: String!) { game(domainName: $domainName) { id } }',
-          variables: { domainName: domain }, operationName: 'GameByDomain'
-        }),
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-      });
-      const json = await response.json();
-      const id = json.data && json.data.game && json.data.game.id;
-      if (id) ids.add(Number(id));
-    } catch (_) {
-      /* best effort */
-    }
-  }
-  return Array.from(ids).filter((n) => Number.isInteger(n) && n > 0);
-}
-
-/** Expand candidates: every indexed numeric modId × every known game id. */
-function expandForIndex(pairs, gameIds) {
-  const out = new Map(pairs.map((pair) => [pair.gameId + ':' + pair.modId, pair]));
-  const modIds = all("SELECT DISTINCT mod_id FROM file_index WHERE mod_id GLOB '[0-9]*'")
-    .map((row) => Number(row.mod_id))
-    .filter((n) => Number.isInteger(n) && n > 0);
-  for (const gameId of gameIds) {
-    for (const modId of modIds) {
-      const key = gameId + ':' + modId;
-      if (!out.has(key)) out.set(key, { gameId, modId });
-    }
-  }
-  return Array.from(out.values());
 }
 
 async function fetchBatch(ids) {
@@ -261,10 +222,14 @@ async function enrich(options) {
 
 function forIndexRow(row) {
   const modId = core.text(row && row.mod_id);
-  const rows = all('SELECT * FROM mod_meta WHERE mod_id = ?', [modId]);
+  const game = core.text(row && row.game_domain).toLowerCase();
+  const rows = all("SELECT * FROM mod_meta WHERE mod_id = ? AND (game_domain = ? OR game_domain = '')", [modId, game]);
   if (!rows.length) return null;
-  // Official GraphQL data wins; archive modinfo.ini only fills gaps.
-  const official = rows.find((item) => item.game_id && !item.error);
+  // Official GraphQL data wins; archive modinfo.ini only fills gaps. When the
+  // same modId exists in several games, prefer the row from this game.
+  const official = rows.find((item) => item.game_id && !item.error &&
+      (!game || !item.game_domain || item.game_domain.toLowerCase() === game)) ||
+    rows.find((item) => item.game_id && !item.error);
   const archive = rows.find((item) => !item.game_id || item.error === 'archive');
   if (!official) return archive || rows[0];
   if (!archive) return official;

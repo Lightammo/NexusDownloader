@@ -94,4 +94,34 @@ check('duplicateVerdict prefers index hit, then bridge, then IDM history', () =>
   assert.strictEqual(none.exists, false);
 });
 
+check('resourceKey is game-scoped and gameMatch allows unknown games', () => {
+  assert.notStrictEqual(
+    core.resourceKey('stellarblade', '1', '2'),
+    core.resourceKey('skyrimspecialedition', '1', '2')
+  );
+  assert.strictEqual(core.gameMatch('', 'skyrimspecialedition'), true);
+  assert.strictEqual(core.gameMatch('skyrimspecialedition', 'SkyrimSpecialEdition'), true);
+  assert.strictEqual(core.gameMatch('stellarblade', 'skyrimspecialedition'), false);
+});
+
+check('dedupeIndex never merges the same mod/file across games', () => {
+  const rows = [
+    { game_domain: 'stellarblade', mod_id: '1', file_id: '2', updated_at: 1, downloaded_at: 1 },
+    { game_domain: 'skyrimspecialedition', mod_id: '1', file_id: '2', updated_at: 1, downloaded_at: 2 }
+  ];
+  assert.strictEqual(core.dedupeIndex(rows).length, 2);
+});
+
+check('compareManifest matches the game when the item provides one', () => {
+  const index = [
+    { game_domain: 'stellarblade', mod_id: '1', file_id: '2', status: 'present', version: '1.0' },
+    { game_domain: 'skyrimspecialedition', mod_id: '1', file_id: '2', status: 'missing', version: '1.0' }
+  ];
+  const result = core.compareManifest([
+    { gameDomain: 'stellarblade', modId: '1', fileId: '2', version: '1.0' }
+  ], index);
+  assert.strictEqual(result.present.length, 1);
+  assert.strictEqual(result.missing.length, 0);
+});
+
 console.log(passed + ' checks passed');
