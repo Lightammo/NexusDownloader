@@ -48,9 +48,10 @@ async function discoverPairs(force) {
   // carry a game domain add their mod ids, but the game id itself is still
   // resolved through the official API below (never guessed).
   const indexMods = new Map();
-  for (const row of all("SELECT mod_id, game_domain FROM file_index WHERE game_domain <> '' AND mod_id GLOB '[0-9]*'")) {
+  for (const row of all("SELECT mod_id, official_mod_id, game_domain FROM file_index WHERE game_domain <> ''")) {
     const domain = core.text(row.game_domain).toLowerCase();
-    const modId = Number(row.mod_id);
+    // An identified row keeps its local key but carries the official mod id.
+    const modId = Number(core.text(row.official_mod_id) || core.text(row.mod_id));
     if (!domain || !modId) continue;
     if (!indexMods.has(domain)) indexMods.set(domain, new Set());
     indexMods.get(domain).add(modId);

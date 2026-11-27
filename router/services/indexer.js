@@ -228,7 +228,15 @@ async function verifyAll() {
   let checked = 0;
   let missing = 0;
   let copies = 0;
+  let lastYield = Date.now();
   for (const row of rows) {
+    // Stat calls and small DB writes are synchronous; yield on a time budget so
+    // a request that arrives while the panel is verifying is delayed by tens of
+    // milliseconds instead of waiting behind the whole index.
+    if (Date.now() - lastYield > 40) {
+      await new Promise((resolve) => setImmediate(resolve));
+      lastYield = Date.now();
+    }
     const found = locateAll(row, info);
     checked += 1;
     if (found.length) {
@@ -355,6 +363,54 @@ function list(query, collection, gameDomain, status) {
 
 function deduped() {
   return core.dedupeIndex(all('SELECT * FROM file_index'));
+}
+
+/**
+ * Batch presence check for the extension's collection preflight.
+ * The extension only knows numeric game ids, so they are mapped through the
+ * collection/mod metadata the router already cached; an unresolvable game still
+ * gets a chance via the exact archive name.
+ */
+async function lookupMany(items) {
+  const list = Array.isArray(items) ? items.slice(0, 500) : [];
+  const info = list.length ? await ping() : null;
+  const found = {};
+  for (const item of list) {
+    const raw = core.text(item && item.key);
+    const parts = raw.split(':');
+    const gameId = core.text(item && item.gameId) || core.text(parts[0]);
+    const modId = core.text(item && item.modId) || core.text(parts[1]);
+    const fileId = core.text(item && item.fileId) || core.text(parts[2]);
+    const filename = core.text(item && (item.filename || item.uri));
+    let domain = '';
+    if (gameId && gameId !== '0') {
+      const meta = get("SELECT game_domain FROM collection_files WHERE game_id = ? AND game_domain <> '' LIMIT 1", [gameId]) ||
+        get("SELECT game_domain FROM mod_meta WHERE game_id = ? AND game_domain <> '' LIMIT 1", [gameId]);
+      domain = core.text(meta && meta.game_domain).toLowerCase();
+    }
+    let row = null;
+    if (modId && fileId && modId !== '0') {
+      row = domain
+        ? get('SELECT * FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [domain, modId, fileId])
+        : get('SELECT * FROM file_index WHERE mod_id = ? AND file_id = ? LIMIT 1', [modId, fileId]);
+    }
+    if (!row && filename) {
+      row = get('SELECT * FROM file_index WHERE filename = ? COLLATE NOCASE LIMIT 1', [filename]);
+    }
+    if (!row) {
+      found[raw] = { present: false };
+      continue;
+    }
+    const file = locateFile(row, info);
+    found[raw] = {
+      present: !!file,
+      path: file ? file.path : '',
+      size: file ? file.size : 0,
+      status: core.text(row.status),
+      modName: core.text(row.mod_name)
+    };
+  }
+  return { ok: true, checked: list.length, found };
 }
 
 /** Fast dedupe query. Index hit returns without any network round-trip. */
@@ -965,6 +1021,7 @@ module.exports = {
   list,
   deduped,
   checkDuplicate,
+  lookupMany,
   locationsOf,
   addLocation,
   assignGame,

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ModTrace router v1.0.0 - local HTTP API + local web UI + tray control.
+ * ModTrace router v1.0.1 - local HTTP API + local web UI + tray control.
  * This process only *calls* the existing bridge (bridge/server.js untouched).
  */
 
@@ -22,6 +22,7 @@ const metadata = require('./services/metadata.js');
 const archiveMeta = require('./services/archive-meta.js');
 const extensionSync = require('./services/extension-sync.js');
 const fileTasks = require('./services/file-tasks.js');
+const identity = require('./services/identity.js');
 
 const MAX_BODY = 2 * 1024 * 1024;
 const startTime = Date.now();
@@ -240,10 +241,20 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && route === '/api/index') {
       const allRows = indexer.deduped();
       const names = fileTasks.gameNames();
+      // Nexus metadata knows the display name of a domain, which the task table
+      // may not (an identified row can introduce a game nobody downloaded yet).
+      for (const meta of all("SELECT game_domain, game_name FROM mod_meta WHERE game_domain <> '' AND game_name <> ''")) {
+        const domain = core.text(meta.game_domain).toLowerCase();
+        if (domain && !names.has(domain)) names.set(domain, core.text(meta.game_name));
+      }
       const games = buildGames(allRows, names);
       const declared = collections.list();
       const integrity = collections.integrityMap();
       const tagMap = links.tagsByFile();
+      const sizeChecks = new Map();
+      for (const check of all('SELECT * FROM file_size_checks')) {
+        sizeChecks.set(core.resourceKey(check.game_domain, check.mod_id, check.file_id), check);
+      }
       const locationMap = new Map();
       for (const location of all('SELECT game_domain, mod_id, file_id, path FROM file_locations')) {
         const key = core.resourceKey(location.game_domain, location.mod_id, location.file_id);
@@ -279,10 +290,11 @@ const server = http.createServer(async (req, res) => {
         return Object.assign({}, row, enriched, {
           gameDomain,
           gameName: names.get(core.text(gameDomain).toLowerCase()) ||
-            (gameDomain || '未识别游戏'),
+            core.text(meta && meta.game_name) || (gameDomain || '未识别游戏'),
           sourceCollections: tagMap.get(key) || [],
           copies: paths.length || (row.path ? 1 : 0),
           paths: paths.length > 1 ? paths : undefined,
+          sizeCheck: sizeChecks.get(key) || null,
           integrity: integrity.get(key) || { kind: 'unchecked', label: '未核对' }
         });
       });
@@ -346,7 +358,8 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(target) || !allowed.some((dir) => dir && target.startsWith(path.resolve(dir) + path.sep))) {
         return writeJson(res, 400, { ok: false, error: '路径不在已知下载目录内' });
       }
-      const child = spawn('explorer.exe', ['/select,', target], { detached: true, stdio: 'ignore', windowsHide: true });
+      // windowsHide must stay off: explorer.exe would start with a hidden window.
+      const child = spawn('explorer.exe', ['/select,', target], { detached: true, stdio: 'ignore' });
       child.on('error', () => {});
       child.unref();
       return writeJson(res, 200, { ok: true, path: target });
@@ -420,6 +433,43 @@ const server = http.createServer(async (req, res) => {
       return writeJson(res, 200, await indexer.verifyAll());
     }
 
+    // ---- identity: fill official_mod_id / official_file_id -----------------
+    // Metadata is decorative, so it is refreshed in the background instead of
+    // holding the response (a bridge read can take seconds).
+    if (req.method === 'POST' && route === '/api/index/identify') {
+      const body = await readBody(req);
+      const result = await identity.identifyRow({
+        gameDomain: body.gameDomain || body.game_domain || '',
+        modId: body.modId || body.mod_id,
+        fileId: body.fileId || body.file_id,
+        useHash: body.useHash !== false
+      });
+      if (result && result.match) metadata.enrich({}).catch(() => {});
+      return writeJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && route === '/api/index/idm-backfill') {
+      const result = await identity.backfillFromIdm();
+      if (result && result.updated) metadata.enrich({}).catch(() => {});
+      return writeJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && route === '/api/index/identify-loose') {
+      const result = await identity.identifyLoose(await readBody(req));
+      if (result && result.identified) metadata.enrich({}).catch(() => {});
+      return writeJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && route === '/api/index/check-size') {
+      return writeJson(res, 200, await identity.checkSizes(await readBody(req)));
+    }
+
+    // Batch presence check for the extension's collection preflight.
+    if (req.method === 'POST' && route === '/api/index/lookup') {
+      const body = await readBody(req);
+      return writeJson(res, 200, await indexer.lookupMany(body.items));
+    }
+
     // ---- phase 2: browsing records ---------------------------------------
     if (req.method === 'POST' && route === '/api/visits') {
       const body = await readBody(req);
@@ -478,6 +528,15 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && route === '/api/dropzone/clean') {
       return writeJson(res, 200, dropzone.clean());
+    }
+
+    if (req.method === 'POST' && route === '/api/dropzone/open') {
+      const body = await readBody(req);
+      return writeJson(res, 200, dropzone.openFolder(core.text(body.collectionId || body.collection)));
+    }
+
+    if (req.method === 'GET' && route === '/api/dropzone/progress') {
+      return writeJson(res, 200, dropzone.progressSnapshot());
     }
 
     return writeJson(res, 404, { ok: false, error: 'not found' });

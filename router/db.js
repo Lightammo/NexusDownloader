@@ -202,6 +202,18 @@ const SCHEMA = `
     page_url     TEXT NOT NULL DEFAULT '',
     updated_at   INTEGER NOT NULL DEFAULT 0
   );
+
+  -- Last byte-size comparison against the file that Nexus currently lists.
+  CREATE TABLE IF NOT EXISTS file_size_checks (
+    game_domain TEXT NOT NULL,
+    mod_id      TEXT NOT NULL,
+    file_id     TEXT NOT NULL,
+    nexus_bytes INTEGER NOT NULL DEFAULT 0,
+    local_bytes INTEGER NOT NULL DEFAULT 0,
+    verdict     TEXT NOT NULL DEFAULT '',
+    checked_at  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_domain, mod_id, file_id)
+  );
 `;
 
 function all(sql, params) {
