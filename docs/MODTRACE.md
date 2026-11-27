@@ -1,4 +1,4 @@
-# ModTrace Router 1.0.0（本地 Mod 资源管理器）
+# ModTrace Router 1.0.1（本地 Mod 资源管理器）
 
 面向 Windows 的本地 Mod 资源管理器。分支：`feature/modtrace-1.0.0`。
 
@@ -117,7 +117,12 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 | POST | `/api/tasks` | 扩展上报（单文件/整批），内部拆成 `file_tasks` + links |
 | GET | `/api/tasks/stats` | 按游戏统计任务状态 |
 | POST | `/api/index/note-dispatched` | 标记 pending + 文件任务 dispatched（扩展 fire-and-forget） |
-| POST | `/api/index/verify` | 精确路径 stat 校验（打开面板时调用一次） |
+| POST | `/api/index/verify` | 精确路径 stat 校验（打开面板时调用一次；循环内按 40ms 时间片让出事件循环，避免卡住其他请求） |
+| POST | `/api/index/identify` | 识别单条归档：`modFiles(modId, gameId)` 按字节大小/名称/版本比对，必要时算 MD5 走 `fileHash(md5)`；只写 `official_mod_id/official_file_id`，不改本地主键 |
+| POST | `/api/index/idm-backfill` | 从 IDM/CDN URL（`/<gameId>/<modId>/<归档名>`）回填 modId 与游戏，再用文件列表补 fileId |
+| POST | `/api/index/identify-loose` | 批量识别 `local:*` 行（默认 5 条；每轮最多 6 个文件计算 MD5） |
+| POST | `/api/index/check-size` | 用 `modFiles` 的 `sizeInBytes` 与磁盘字节数逐条核对；结果存 `file_size_checks`（match / mismatch / unknown） |
+| POST | `/api/index/lookup` | 批量存在性查询（扩展合集预检用）：`items[{key,filename}]`，`key=gameId:modId:fileId`，返回每项的 `present/path/modName` |
 | POST | `/api/index/upsert` | 直接写索引行（兼容用） |
 | DELETE | `/api/index` | 删除索引记录（可带 `gameDomain`），只删记录不删文件 |
 | POST | `/api/index/import-local` | 接管本地已有归档：桥接 `downloadDir` + `collectionRoot`（深度 ≤4、上限 2000）；识别不到的用 `local:<hash>`，副本进 `file_locations` |
@@ -133,7 +138,9 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 | POST | `/api/collections/import` | 导入 JSON manifest |
 | POST | `/api/collections/import-url` | 用 N 网公开 GraphQL 读取指定 revision，回填本地索引并按文件名重建标签 |
 | GET | `/api/collections/check` | 完整性检查（缺失/版本不符/大小不符） |
-| POST | `/api/dropzone/prepare` | 按 Collection 的标签取本地文件，建同盘硬链接 |
+| POST | `/api/dropzone/prepare` | 按 Collection 的标签取本地文件，建同盘硬链接；返回 `counts/prepared/expected/complete`，清单里没有本地文件的列 `not-local` |
+| POST | `/api/dropzone/open` | 在资源管理器中打开该 Collection 的导出目录（只允许 Dropzone 根目录内的路径） |
+| GET | `/api/dropzone/progress` | 建链进度：`running/total/done/percent/finishedAt/summary`，面板每 300ms 轮询 |
 | GET | `/api/dropzone` | 当前 Dropzone 清单 |
 | POST | `/api/dropzone/clean` | 只删登记入口，不动源文件 |
 | POST/GET/DELETE | `/api/visits` | 浏览记录（按游戏隔离，已下载的 Mod 不出现） |
@@ -145,10 +152,46 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 ## 5. 面板（游戏优先）
 
 - 左侧游戏栏：`全部游戏` + 每个游戏的文件数与缺失数；没有游戏证据的行进入「未识别游戏」。
-- 资源库：封面 / Mod 与归档 / 版本 / 大小 / **Collection 标签** / 落盘状态 / 下载时间 / 操作（定位、打开、删除记录）。
+- 资源库：顶部四个指标（文件数 / 已落盘 / 待处理 / 占用空间）；表格只保留 封面 / Mod（标题 + 归档名 + 游戏标签） / 版本 / 大小 / 来源（最多 2 个 Collection 标签） / 状态 + 相对时间；点击整行展开详情（N 网标识、作者、完整性、路径、简介、全部标签、复制/打开/移除）。
+- 来源筛选：游戏维度下按 Collection 过滤（选项带文件数，另有「散装（无合集）」）；切换游戏时选项按该游戏重建，选中项失效则回到「全部来源」，指标与状态计数都跟着筛选走。
+- 详情里的「识别来源」与右上角「更多 → 用 IDM 记录回填编号 / 识别散装条目」走 §5.1 的识别链。
+- 详情里的「N 网大小」显示与官方记录的核对结果；不一致时行内大小旁出现红色标记，详情里给出「重新下载」。
 - 下载任务：按文件展示 `待下发 / 已交给 IDM / 已落盘 / 失败`，同一文件跨 Collection 只有一行。
 - 浏览记录、Collection（导入/完整性）、Dropzone、设置各自独立。
-- 搜索 250ms 防抖；状态筛选走后端；淘汰了没有动作的多选控件。
+- 搜索与状态筛选都在前端完成（数据已按游戏一次性取回），输入即过滤，不再每次敲键都往返服务器；`/` 聚焦搜索，`Esc` 清空。
+
+### 5.1 散装归档的身份识别（fileId 从哪来）
+
+优先级：**文件名 → Collection 清单 → IDM 下载 URL → N 网文件列表（大小/名称/版本）→ MD5**。
+
+- Nexus 归档内容里没有 `file_id`：`modinfo.ini` 只有名称/版本/作者，`fomod/info.xml` 也没有编号，所以只能反查。
+- `modFiles(modId, gameId)` 是公开 GraphQL，免费账号可用；`sizeInBytes` 精确命中即采纳，名称/版本只用于消歧；证据不足返回 `null`，不猜。
+- `fileHash(md5)` 是唯一能"从文件本身"识别的方式（前提：该文件在 N 网有哈希记录）。单文件上限 4GB；批量入口只对 ≤1.5GB 的文件计算，每轮最多 6 个。
+- 命中后写入 `official_mod_id/official_file_id`（保留 `local:<hash>` 主键，避免与已有副本撞键），游戏为空时用 `indexer.assignGame` 归位，再在后台 `metadata.enrich` 补名称/封面。
+- 同一 MD5 命中多个文件时，用归档名里的 modId 与字节大小消歧；仍不唯一就放弃（宁可留着"未识别"，也不挂错 mod）。
+
+### 5.2 与 N 网核对文件大小
+
+- 「更多 → 与 N 网核对文件大小」按 `(game, modId)` 分组调用 `modFiles`，只比对**已识别且有本地字节数**的行；一个 mod 只发一次请求（10 分钟内存缓存）。
+- 判定只看字节数：`sizeInBytes == 本地 stat 大小` 为一致；不一致写 `mismatch`；N 网没有该文件或大小为 0 记 `unknown`，不误报。
+- 结果落在 `file_size_checks`，随 `/api/index` 一起返回，所以重开面板不用重新联网就能看到上次的结论。
+- 首次全量核对约 1–2 分钟（本机 283 个 mod / 318 个文件），之后有缓存会快很多；请求里用 `maxMods` 控制单次上限（默认 40，最大 500）。
+- 不一致时行内大小旁出现红色 `!`，详情显示「不一致，N 网记录 x.x GB」，并给出「重新下载」——它只打开该文件的 N 网页面（由扩展接管下载），不会在没有签名直链的情况下假装能自动重下。
+
+### 5.3 Dropzone（导出目录）
+
+- 硬链接不是副本：`fs.linkSync` 在 NTFS 上只增加一个目录项，**数据块不复制**，所以导出 300 个文件也不占额外空间（本机实测 9 个文件前后可用空间 `370586.6 MB → 370586.6 MB`，`ino` 相同、`nlink=2`）。只有硬链接被安全软件拦下时才会退化成复制，并给出警告；跨盘只提示不复制。
+- 注意：硬链接与源文件是同一份数据——删掉 Dropzone 里的文件不会释放空间，源文件仍在；改其中一个等于改两个，归档是只读的所以无所谓。
+- 按合集标签从 `file_index` 取文件，**不管文件原本在哪个合集目录**：源文件在 A 目录、合集是 B，也会硬链接进 B 的导出目录。
+- 编号宽度随数量自适应（>99 个用三位），避免 `100_` 排在 `11_` 前面；顺序按下载时间倒序，重跑时**复用已建立的链接**，不会因为新增一个文件就整体重排、重复建链。
+- 合集清单里有、但本地没有下载的行会以 `not-local` 列在结果里，`counts.notLocal` + `complete` 明确告诉你这份导出是否完整；`cross-drive` 仍然只提示不复制。
+- 目标存在的判断改成"逐个数到空位"，同名文件不会被误报成"已存在"而漏掉。
+- 建链过程会按 20 个让出一次事件循环并更新进度，面板轮询 `/api/dropzone/progress` 显示 `done/total`；**进度到 100% 之前「打开目录」是禁用的**，完成后才可打开（新建了链接才自动弹 Explorer）。
+- 一个任务同一时间只允许一个：重复点「准备硬链接」会返回"上一个任务还在进行中"。
+
+### 5.4 跨合集的重复下载
+
+合集面板下发前的预检现在有四个来源：目标目录磁盘、扩展下发台账（同目录）、IDM 历史（按原始归档名）、**ModTrace 索引**（`/api/index/lookup`，按 `(gameId, modId, fileId)`，跨目录且不受 IDM 清空影响）。命中任一条即标记为重复、默认不勾选；索引命中显示「本地已有」。router 离线时这一路静默跳过，不影响原有行为。
 
 ---
 
@@ -157,7 +200,7 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 - `lib/modtrace.js`：content 侧轻量封装，所有调用经 background，router 离线时静默返回。
 - `background.js`：新增 `/api/index/note-dispatched`（页面一键下载与合集下发成功后都调用，**不再受浏览记录开关影响**）和 ModTrace 消息转发。
 - `content.js`：点击下载前并行做本地去重提示；Mod 页停留/滚动上报浏览记录；单文件任务报 `dispatched`。
-- `collection.js`：仅后台联动（读取 revision 后同步、批次开始时登记文件任务、下发成功后由 background 记 pending），**面板 UI/表格未改**。
+- `collection.js`：仅后台联动（读取 revision 后同步、批次开始时登记文件任务、下发成功后由 background 记 pending），**面板 UI/表格未改**；预检新增「本地库已有」标签（第四来源，见 §5.4），合计重复数一并计入横幅。
 - `popup`：新增「本地助手」状态与「上报浏览记录」开关。
 
 ---
@@ -167,6 +210,7 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 ```powershell
 node tools\test-modtrace.js        # 10 项纯函数
 node tools\test-router-model.js    # 16 项模型/集成（临时 DB）
+node tools\test-identity.js        # 身份识别：文件匹配 / MD5 消歧 / IDM URL 解析
 node tools\test-nexus-utils.js
 node tools\test-collection-utils.js
 node tools\test-queue-pacing.js
@@ -184,8 +228,8 @@ manifest→标签、queued→dispatched→completed、散装无标签、旧聚�
 
 ## 8. 已知限制
 
-- 本机仍有 4 个散装归档没有游戏证据（`ReleaseVersion.zip`、`PBZ Bell Rest…`、`Bunny Medic CNS.zip`、`XXTB-Overhaul…`），
-  在 UI 中归入「未识别游戏」。补全需要官方 GraphQL 的 `(gameId, modId)` 验证或人工指定，不在接管流程里猜。
+- 本机原有的散装归档可用「更多 → 识别散装条目」按 §5.1 反查；N 网上没有哈希记录的归档（例如别人打的整合包）仍会留在「未识别游戏」，
+  这是有意的：宁可空着也不挂错 mod。
 - 目录标签的 Collection 只有在文件夹名带 `[slug]` 时才能自动解析游戏；没有 slug 的目录保持未知。
 - `mod_meta.error` 仍兼职来源标记（`''/archive/extension`），语义待拆成独立 `source` 列。
 - 旧 `tasks` 表继续写入但 UI 不读；确认无回滚需求后可删除。

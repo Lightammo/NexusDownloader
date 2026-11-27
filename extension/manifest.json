@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ModTrace",
   "short_name": "ModTrace",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "把 Nexus Mods 的下载交给 IDM：文件页一键下载、合集批量下载，并支持本地 ModTrace 资源库。",
   "minimum_chrome_version": "109",
   "permissions": [

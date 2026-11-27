@@ -22,7 +22,7 @@ Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行─�
 所有组件都跑在本机，不需要自建服务器或 API Key。桥接和 router 都只监听回环地址。
 **下载执行始终是「扩展 → 桥接 → IDM」**；ModTrace 只读取下载目录和桥接接口，不转发、不接管下载。
 
-> 当前版本 **v1.0.0**，面向 Windows。单文件一键下载、合集批量下载和本地 Mod 资源管理器都可用，Nexus 免费账号即可。
+> 当前版本 **v1.0.1**，面向 Windows。单文件一键下载、合集批量下载和本地 Mod 资源管理器都可用，Nexus 免费账号即可。
 >
 > **命名说明**：产品名是 **ModTrace**；仓库目录和 GitHub 仓库仍沿用历史名称 `NexusDownloader`。扩展 ID、端口（38765 / 38766）、`native-host\config.json`、`router\data\` 都没有变化，升级不需要迁移数据。
 >
@@ -133,7 +133,7 @@ node .\tools\test-bridge.js ping
 ```json
 {
   "ok": true,
-  "bridge": "1.0.0",
+  "bridge": "1.0.1",
   "idmPath": "C:\\Program Files (x86)\\Internet Download Manager\\IDMan.exe",
   "idmExists": true,
   "downloadDir": "C:\\Users\\YourName\\Downloads\\Nexus",
@@ -193,7 +193,7 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 Invoke-RestMethod http://127.0.0.1:38766/api/status | ConvertTo-Json -Depth 3
 ```
 
-正常返回包含 `"ok": true`、`"version": "1.0.0"`、`"bridge": true`；`indexCount` / `taskCount` 是当前索引与任务数。
+正常返回包含 `"ok": true`、`"version": "1.0.1"`、`"bridge": true`；`indexCount` / `taskCount` 是当前索引与任务数。
 
 3. 首次启动会自动接管本地已有归档（见下一节），数据都在 `router\data\`：
 
@@ -217,10 +217,10 @@ powershell -ExecutionPolicy Bypass -File .\router\uninstall.ps1
 
 > 目前只有桥接有开机自启安装脚本（`bridge\install-autostart.ps1`）；router 没有自启安装器，需要的话手动把 `router\start.ps1` 放进启动目录。`router\uninstall.ps1` 不会删除 `router\data\`。
 
-### 从 0.3.2 升级到 1.0.0
+### 从 0.3.2 升级到 1.0.x
 
-1. **扩展**：在扩展管理页点“重新加载”（版本号应变成 1.0.0）；已打开的 Nexus 页面刷新一次。
-2. **桥接**：运行 `.\bridge\start.ps1 -Restart`（1.0.0 的扩展会检查桥接版本）。
+1. **扩展**：在扩展管理页点“重新加载”（版本号应变成 1.0.1）；已打开的 Nexus 页面刷新一次。
+2. **桥接**：运行 `.\bridge\start.ps1 -Restart`（扩展会检查桥接版本）。
 3. **本地资源管理器（可选）**：启动 `.\router\start.ps1`。首次启动会自动接管现有归档：
    - 有界扫描 `downloads\` 与 `downloads\Collections\`（深度 ≤4、最多 2000 个归档）；
    - 用文件名 / Collection 清单 / IDM 记录识别 mod 与游戏，识别不了就归入「未识别游戏」，**不猜**；
@@ -260,7 +260,7 @@ Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行─�
 | 桥接进程 | `node .\tools\test-bridge.js ping` | `"ok": true`、`"idmExists": true` |
 | 扩展 → 桥接 | 点扩展图标 | “已连接”“IDM 已找到” |
 | 扩展 → Nexus | 登录 Nexus，打开任意 Mod 的 Files 页 | 页面正常加载，扩展图标可用 |
-| router 进程（可选） | `Invoke-RestMethod http://127.0.0.1:38766/api/status` | `ok: true`、`version: 1.0.0`、`bridge: true` |
+| router 进程（可选） | `Invoke-RestMethod http://127.0.0.1:38766/api/status` | `ok: true`、`version: 1.0.1`、`bridge: true` |
 | 扩展 → router（可选） | 扩展弹窗“本地助手” | “已连接”；未启动则“本地助手未连接” |
 | router → 本地库（可选） | 打开 `http://127.0.0.1:38766/` | 资源库按游戏分组；`indexCount` 是逻辑文件数，多副本只加 `copies` 不新增行 |
 | 端到端（单文件） | 点一次 **Manual download** | toast 显示“已交给 IDM”，`bridge\bridge.log` 出现 `spawned`，文件落到 `downloadDir`；router 任务从“已交给 IDM”变“已落盘” |
