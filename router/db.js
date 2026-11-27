@@ -98,6 +98,23 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_links_collection ON collection_file_links(collection_id);
   CREATE INDEX IF NOT EXISTS idx_links_file ON collection_file_links(game_domain, mod_id, file_id);
 
+  -- Physical copies of one logical file. The same archive can sit in several
+  -- collection folders after a 0.3.x download; dedupe happens here, not by
+  -- creating a second file_index row. file_index.path stays the primary copy.
+  CREATE TABLE IF NOT EXISTS file_locations (
+    game_domain TEXT NOT NULL DEFAULT '',
+    mod_id      TEXT NOT NULL,
+    file_id     TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    mtime       INTEGER NOT NULL DEFAULT 0,
+    added_at    INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_domain, mod_id, file_id, path)
+  );
+  CREATE INDEX IF NOT EXISTS idx_locations_path ON file_locations(path);
+  CREATE INDEX IF NOT EXISTS idx_locations_file ON file_locations(game_domain, mod_id, file_id);
+
   -- Legacy compatibility row per extension report. New UI reads file_tasks.
   CREATE TABLE IF NOT EXISTS tasks (
     id              TEXT PRIMARY KEY,
@@ -142,6 +159,15 @@ const SCHEMA = `
     fetched_at    INTEGER NOT NULL DEFAULT 0,
     error         TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (mod_id, game_id)
+  );
+
+  -- One row per game, so a fresh upgrade can label archives even before any
+  -- mod metadata has been fetched.
+  CREATE TABLE IF NOT EXISTS game_meta (
+    game_domain TEXT PRIMARY KEY,
+    game_id     TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL DEFAULT '',
+    updated_at  INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS collection_files (
@@ -214,6 +240,32 @@ function ensureColumn(table, column, definition) {
   if (tableExists(table) && !hasColumn(table, column)) {
     db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
   }
+}
+
+/** Every indexed path is also a location row; idempotent for existing DBs. */
+function backfillLocations() {
+  db.exec(`
+    INSERT OR IGNORE INTO file_locations
+      (game_domain, mod_id, file_id, path, size, mtime, added_at, updated_at)
+    SELECT game_domain, mod_id, file_id, path, size, 0,
+           COALESCE(downloaded_at, 0), COALESCE(updated_at, 0)
+      FROM file_index
+     WHERE path <> ''`);
+}
+
+/** Known games from cached metadata become labels without another API call. */
+function backfillGameMeta() {
+  db.exec(`
+    INSERT INTO game_meta (game_domain, game_id, name, updated_at)
+    SELECT game_domain, COALESCE(MAX(NULLIF(game_id, '')), ''),
+           COALESCE(MAX(NULLIF(game_name, '')), ''), COALESCE(MAX(fetched_at), 0)
+      FROM mod_meta
+     WHERE game_domain <> ''
+     GROUP BY game_domain
+    ON CONFLICT(game_domain) DO UPDATE SET
+      game_id = CASE WHEN excluded.game_id <> '' THEN excluded.game_id ELSE game_meta.game_id END,
+      name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE game_meta.name END,
+      updated_at = MAX(game_meta.updated_at, excluded.updated_at)`);
 }
 
 function migrateFromV1() {
@@ -312,6 +364,8 @@ function migrate() {
     ['local_file_id', "TEXT NOT NULL DEFAULT ''"]
   ]) ensureColumn('collection_files', column, definition);
 
+  backfillLocations();
+  backfillGameMeta();
   db.exec('PRAGMA user_version = ' + SCHEMA_VERSION);
 }
 

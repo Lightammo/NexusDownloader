@@ -62,10 +62,12 @@ async function loadStatus() {
     }
     $('toggle-browse').checked = !!data.browseTracking;
     $('toggle-pause').checked = !!data.paused;
+    return data;
   } catch (_) {
     const el = $('status');
     el.className = 'status off';
     el.textContent = '本地助手未连接';
+    return null;
   }
 }
 
@@ -167,6 +169,10 @@ function renderIndex() {
         `<span class="tag" title="${esc(tag.id)}">${esc(tag.name)}</span>`).join('') +
         (tags.length > 3 ? `<span class="tag more">+${tags.length - 3}</span>` : '')
       : '<span class="muted">散装</span>';
+    const copies = Number(row.copies) || 1;
+    const copiesHtml = copies > 1
+      ? `<span class="tag more" title="${esc((row.paths || []).join('\n'))}">${copies} 份副本</span>`
+      : '';
     const gameDomain = row.gameDomain || row.game_domain || '';
     const page = row.mod_page || (gameDomain
       ? 'https://www.nexusmods.com/' + encodeURIComponent(gameDomain) +
@@ -186,7 +192,7 @@ function renderIndex() {
       </td>
       <td>${esc(row.version || '—')}${versionNote ? '<span class="version-note">' + versionNote + '</span>' : ''}</td>
       <td class="size">${fmtSize(row.size)}</td>
-      <td class="tags-cell">${tagHtml}<span class="pill ${esc(integrity.kind)} tag-integrity">${esc(integrity.label)}</span></td>
+      <td class="tags-cell">${tagHtml}${copiesHtml}<span class="pill ${esc(integrity.kind)} tag-integrity">${esc(integrity.label)}</span></td>
       <td><span class="pill ${status}">${statusLabel}</span></td>
       <td>${fmtTime(row.downloaded_at)}</td>
       <td class="actions">
@@ -367,7 +373,12 @@ async function importLocalArchives() {
     toast(data.error || '导入失败');
     return data;
   }
-  toast('已扫描 ' + data.scanned + ' 个归档：新增 ' + data.added + '，更新 ' + data.updated);
+  if (data.unchanged) {
+    toast('本地归档已是最新：' + data.scanned + ' 个（含 ' + (data.duplicates || 0) + ' 份副本）');
+  } else {
+    toast('已扫描 ' + data.scanned + ' 个归档：新增 ' + data.added +
+      '，更新 ' + data.updated + '，副本 ' + (data.duplicates || 0));
+  }
   await loadIndex();
   return data;
 }
@@ -456,12 +467,32 @@ $('toggle-pause').addEventListener('change', async (event) => {
   toast(event.target.checked ? '监控已暂停' : '监控已恢复');
 });
 
+async function pollAdoption() {
+  for (let i = 0; i < 60; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const status = await loadStatus();
+    if (!status || !status.adopting) break;
+  }
+  await loadIndex();
+  await loadTasks();
+}
+
 async function boot() {
-  await loadStatus();
+  const status = await loadStatus();
   // Open the panel with an exact-path check, then read the index. The list
   // endpoint itself no longer stats every file on each request.
   api('/api/index/verify', { method: 'POST', body: {} }).catch(() => {});
   await loadIndex();
+  if (!state.rows.length && !state.q && state.gameDomain === null) {
+    // Fresh 0.3.2 -> 1.0.0 upgrade: the server adopts the archive tree on
+    // first start. If it is still running, wait; otherwise ask it to scan.
+    if (status && status.adopting) {
+      toast('正在接管本地已有归档…');
+      await pollAdoption();
+    } else if (status && status.bridge) {
+      await importLocalArchives();
+    }
+  }
   await loadTasks();
   await loadDropzone();
 }

@@ -22,6 +22,7 @@ const links = require('../router/lib/links.js');
 const collections = require('../router/services/collections.js');
 const fileTasks = require('../router/services/file-tasks.js');
 const extensionSync = require('../router/services/extension-sync.js');
+const indexer = require('../router/services/indexer.js');
 
 let passed = 0;
 function check(name, fn) {
@@ -178,6 +179,59 @@ async function main() {
       core.resourceKey('stellarblade', '98', '408'),
       core.resourceKey('skyrimspecialedition', '98', '408')
     );
+  });
+
+  // --- adopting an existing 0.3.2 archive tree -------------------------------
+  const downloads = path.join(dir, 'downloads');
+  const collectionsRoot = path.join(downloads, 'Collections');
+  const c1 = path.join(collectionsRoot, 'C1');
+  const c2 = path.join(collectionsRoot, 'C2');
+  fs.mkdirSync(c1, { recursive: true });
+  fs.mkdirSync(c2, { recursive: true });
+  const archiveName = 'Legacy Mod-777-1-2-0-1700000000.zip';
+  const copyA = path.join(c1, archiveName);
+  const copyB = path.join(c2, archiveName);
+  fs.writeFileSync(copyA, Buffer.alloc(2048, 1));
+  fs.writeFileSync(copyB, Buffer.alloc(2048, 1));
+
+  const adopted = indexer.adoptFiles([
+    { full: copyA, name: archiveName, size: 2048, mtimeMs: now, root: downloads, collectionRoot: collectionsRoot },
+    { full: copyB, name: archiveName, size: 2048, mtimeMs: now, root: downloads, collectionRoot: collectionsRoot }
+  ], { records: [] });
+
+  check('one logical file is adopted once, with both physical copies', () => {
+    assert.strictEqual(adopted.added, 1);
+    assert.strictEqual(adopted.duplicates, 1);
+    const rows = all("SELECT * FROM file_index WHERE mod_id = '777' AND file_id = '1'");
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(indexer.locationsOf('', '777', '1').length, 2);
+  });
+
+  check('both containing collection folders become tags', () => {
+    const tags = links.tagsForFile('', '777', '1').map((tag) => tag.name).sort();
+    assert.deepStrictEqual(tags, ['C1', 'C2']);
+  });
+
+  check('adopted local files appear as completed file tasks', () => {
+    fileTasks.backfillFromIndex();
+    const task = fileTasks.find('', '777', '1');
+    assert.ok(task);
+    assert.strictEqual(task.status, 'completed');
+  });
+
+  run(
+    `INSERT INTO mod_meta (mod_id, game_id, name, game_domain, fetched_at, error)
+     VALUES ('777', '7804', 'Legacy Mod', 'stellarblade', ?, '')`,
+    [now]
+  );
+  check('cached official metadata moves an unknown-game row into that game', () => {
+    const moved = indexer.backfillGamesFromMeta();
+    assert.strictEqual(moved.moved, 1);
+    const row = all("SELECT * FROM file_index WHERE mod_id = '777' AND file_id = '1'")[0];
+    assert.strictEqual(row.game_domain, 'stellarblade');
+    assert.strictEqual(indexer.locationsOf('stellarblade', '777', '1').length, 2);
+    assert.strictEqual(links.tagsForFile('stellarblade', '777', '1').length, 2);
+    assert.strictEqual(all("SELECT * FROM file_locations WHERE mod_id = '777'").length, 2);
   });
 
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* db handle still open on Windows */ }

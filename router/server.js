@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const cfg = require('./config.js');
-const { run } = require('./db.js');
+const { all, run } = require('./db.js');
 const bridge = require('./lib/bridge-client.js');
 const core = require('./lib/core.js');
 const links = require('./lib/links.js');
@@ -25,6 +25,51 @@ const fileTasks = require('./services/file-tasks.js');
 
 const MAX_BODY = 2 * 1024 * 1024;
 const startTime = Date.now();
+
+/** Local archives are adopted exactly once per changed set of paths. The
+ *  first run after 0.3.2 may read IDM history; later starts are cheap. */
+const adoptState = { running: false, startedAt: 0, last: null, promise: null };
+
+function adoptLocalLibrary(source) {
+  if (adoptState.promise) return adoptState.promise;
+  adoptState.running = true;
+  adoptState.startedAt = Date.now();
+  adoptState.promise = (async () => {
+    try {
+      const result = await indexer.importLocal();
+      indexer.canonicalizeIndex();
+      collections.linkAllCollectionFiles();
+      // Tags come from the folders the archives are actually in, including
+      // every secondary copy, not from a stale single-value column.
+      for (const tag of await indexer.locationCollectionTags()) links.upsertLink(tag);
+      // A folder name like "Name [slug]" can be resolved to its official game,
+      // which is how a fresh 0.3.2 upgrade avoids a giant "unknown game" pile.
+      const resolvedGames = await collections.resolveFolderGames();
+      const metaGames = indexer.backfillGamesFromMeta();
+      fileTasks.backfillFromIndex();
+      fileTasks.reconcile();
+      adoptState.last = Object.assign({ source, at: Date.now() }, result, {
+        folderGames: resolvedGames.moved,
+        metaGames: metaGames.moved
+      });
+      process.stdout.write(
+        'local library adopted (' + source + '): scanned ' + (result.scanned || 0) +
+        ', added ' + (result.added || 0) + ', copies ' + (result.duplicates || 0) +
+        ', folder games ' + (resolvedGames.moved || 0) +
+        (result.error ? ', error: ' + result.error : '') + '\n'
+      );
+      return result;
+    } catch (err) {
+      adoptState.last = { source, at: Date.now(), ok: false, error: err.message };
+      process.stderr.write('local adoption failed: ' + err.message + '\n');
+      return { ok: false, error: err.message, scanned: 0, added: 0, updated: 0 };
+    } finally {
+      adoptState.running = false;
+      adoptState.promise = null;
+    }
+  })();
+  return adoptState.promise;
+}
 
 function writeJson(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -157,7 +202,11 @@ const server = http.createServer(async (req, res) => {
         browseTracking: config.browseTracking,
         uptimeMs: Date.now() - startTime,
         bridge: (await bridge.ping()).connected,
-        panel: 'http://' + cfg.HOST + ':' + cfg.PORT + '/'
+        panel: 'http://' + cfg.HOST + ':' + cfg.PORT + '/',
+        adopting: adoptState.running,
+        adoption: adoptState.last,
+        indexCount: Number((all('SELECT COUNT(*) AS c FROM file_index')[0] || {}).c) || 0,
+        taskCount: Number((all('SELECT COUNT(*) AS c FROM file_tasks')[0] || {}).c) || 0
       });
     }
 
@@ -195,6 +244,12 @@ const server = http.createServer(async (req, res) => {
       const declared = collections.list();
       const integrity = collections.integrityMap();
       const tagMap = links.tagsByFile();
+      const locationMap = new Map();
+      for (const location of all('SELECT game_domain, mod_id, file_id, path FROM file_locations')) {
+        const key = core.resourceKey(location.game_domain, location.mod_id, location.file_id);
+        if (!locationMap.has(key)) locationMap.set(key, []);
+        locationMap.get(key).push(location.path);
+      }
       const gameParam = url.searchParams.has('game')
         ? (url.searchParams.get('game') === '_none_' ? '' : url.searchParams.get('game'))
         : null;
@@ -207,6 +262,8 @@ const server = http.createServer(async (req, res) => {
         const metaId = core.text(row.official_mod_id) || row.mod_id;
         const meta = metadata.forIndexRow({ mod_id: metaId, game_domain: row.game_domain });
         const gameDomain = core.text(row.game_domain) || core.text(meta && meta.game_domain);
+        const key = core.resourceKey(row.game_domain, row.mod_id, row.file_id);
+        const paths = locationMap.get(key) || [];
         const enriched = meta ? {
           mod_name: meta.name || row.mod_name,
           // A Collection pins a specific file version, which is more precise
@@ -223,8 +280,10 @@ const server = http.createServer(async (req, res) => {
           gameDomain,
           gameName: names.get(core.text(gameDomain).toLowerCase()) ||
             (gameDomain || '未识别游戏'),
-          sourceCollections: tagMap.get(core.resourceKey(row.game_domain, row.mod_id, row.file_id)) || [],
-          integrity: integrity.get(core.resourceKey(row.game_domain, row.mod_id, row.file_id)) || { kind: 'unchecked', label: '未核对' }
+          sourceCollections: tagMap.get(key) || [],
+          copies: paths.length || (row.path ? 1 : 0),
+          paths: paths.length > 1 ? paths : undefined,
+          integrity: integrity.get(key) || { kind: 'unchecked', label: '未核对' }
         });
       });
       return writeJson(res, 200, {
@@ -259,6 +318,21 @@ const server = http.createServer(async (req, res) => {
         : run('DELETE FROM file_index WHERE mod_id = ? AND file_id = ?', [
           String(body.modId || ''), String(body.fileId || '')
         ]);
+      // "Forget this file" means the logical record, its physical copies and
+      // its tags; source archives are never touched.
+      if (hasGame) {
+        for (const table of ['file_locations', 'file_tasks', 'collection_file_links']) {
+          run(`DELETE FROM ${table} WHERE game_domain = ? AND mod_id = ? AND file_id = ?`, [
+            game, String(body.modId || ''), String(body.fileId || '')
+          ]);
+        }
+      } else {
+        for (const table of ['file_locations', 'file_tasks', 'collection_file_links']) {
+          run(`DELETE FROM ${table} WHERE mod_id = ? AND file_id = ?`, [
+            String(body.modId || ''), String(body.fileId || '')
+          ]);
+        }
+      }
       return writeJson(res, 200, { ok: true, deleted: Number(result.changes) || 0 });
     }
 
@@ -295,7 +369,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && route === '/api/index/import-local') {
-      const result = await indexer.importLocal();
+      const result = await adoptLocalLibrary('manual');
       result.pruned = indexer.pruneStaleRows();
       return writeJson(res, 200, result);
     }
@@ -306,7 +380,10 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && route === '/api/meta/enrich') {
       const body = await readBody(req);
-      return writeJson(res, 200, await metadata.enrich({ force: !!body.force }));
+      const result = await metadata.enrich({ force: !!body.force });
+      // Freshly learned (gameId, modId) pairs can now move unknown files.
+      result.games = indexer.backfillGamesFromMeta();
+      return writeJson(res, 200, result);
     }
 
     if (req.method === 'GET' && route === '/api/meta') {
@@ -423,12 +500,14 @@ const pollTimer = setInterval(async () => {
 }, cfg.COMPLETION_POLL_MS);
 pollTimer.unref();
 
-server.listen(cfg.PORT, cfg.HOST, () => {
+function onListening() {
   const cleaned = dropzone.startupClean();
   const dedupe = indexer.canonicalizeIndex();
   const collectionsMerged = collections.mergeDuplicateCollections();
   const linked = collections.linkAllCollectionFiles();
+  const metaGames = indexer.backfillGamesFromMeta();
   const legacyTasks = fileTasks.migrateLegacyTasks();
+  const backfilled = fileTasks.backfillFromIndex();
   const reconciled = fileTasks.reconcile();
   process.stdout.write(
     'ModTrace router ' + cfg.VERSION + ' listening on http://' + cfg.HOST + ':' + cfg.PORT +
@@ -436,9 +515,36 @@ server.listen(cfg.PORT, cfg.HOST, () => {
     ', index merged: ' + dedupe.removed +
     ', collections merged: ' + collectionsMerged.merged +
     ', links: ' + linked.linked +
+    ', meta games: ' + metaGames.moved +
     ', legacy tasks: ' + legacyTasks.migrated +
+    ', adopted tasks: ' + backfilled.added +
     ', reconciled: ' + reconciled.completed + ')\n'
   );
+}
+
+async function initialize() {
+  const count = Number((all('SELECT COUNT(*) AS c FROM file_index')[0] || {}).c) || 0;
+  if (count === 0) {
+    // First run after the 0.3.2 -> 1.0.0 upgrade: adopt the existing archive
+    // tree before opening the panel, so the library is not empty.
+    process.stdout.write('first run: adopting local archives (bounded scan)...\n');
+    await adoptLocalLibrary('first-run');
+  }
+  server.listen(cfg.PORT, cfg.HOST, onListening);
+  if (count > 0) {
+    // Later starts still adopt archives downloaded while the router was off.
+    setTimeout(() => { adoptLocalLibrary('startup'); }, 1200).unref();
+  }
+}
+
+server.on('error', (err) => {
+  process.stderr.write('router error: ' + err.message + '\n');
+  process.exit(1);
+});
+
+initialize().catch((err) => {
+  process.stderr.write('router init failed: ' + err.message + '\n');
+  process.exit(1);
 });
 
 server.on('error', (err) => {

@@ -78,9 +78,11 @@ function upsert(input) {
       item.author, item.version, item.downloadedAt, item.filePath, item.status, now
     ]
   );
-  return get('SELECT * FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+  const row = get('SELECT * FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
     gameDomain, item.modId, item.fileId
   ]);
+  if (row && row.path) addLocation(row.game_domain, row.mod_id, row.file_id, { path: row.path, size: row.size });
+  return row;
 }
 
 /**
@@ -113,26 +115,110 @@ function find(modId, fileId, gameDomain) {
   ]) || null;
 }
 
+function locationsOf(gameDomain, modId, fileId) {
+  return all(
+    'SELECT * FROM file_locations WHERE game_domain = ? AND mod_id = ? AND file_id = ? ORDER BY updated_at DESC, path ASC',
+    [core.text(gameDomain).toLowerCase(), core.text(modId), core.text(fileId)]
+  );
+}
+
+/** Move one logical file to a newly proven game. Related rows move with it. */
+function assignGame(gameDomain, modId, fileId, fromGame) {
+  const to = core.text(gameDomain).toLowerCase();
+  const from = core.text(fromGame).toLowerCase();
+  const mod = core.text(modId);
+  const file = core.text(fileId);
+  if (!to || to === from || !mod || !file) return false;
+  const row = get('SELECT * FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [from, mod, file]);
+  if (!row) return false;
+  const conflict = get('SELECT 1 AS hit FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [to, mod, file]);
+  if (conflict) return false;
+  const now = Date.now();
+  run('UPDATE file_index SET game_domain = ?, updated_at = ? WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+    to, now, from, mod, file
+  ]);
+  for (const table of ['file_locations', 'file_tasks', 'collection_file_links']) {
+    run(
+      `UPDATE OR IGNORE ${table} SET game_domain = ? WHERE game_domain = ? AND mod_id = ? AND file_id = ?`,
+      [to, from, mod, file]
+    );
+    run(`DELETE FROM ${table} WHERE game_domain = ? AND mod_id = ? AND file_id = ?`, [from, mod, file]);
+  }
+  run('UPDATE file_aliases SET game_domain = ? WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+    to, from, mod, file
+  ]);
+  run(
+    `UPDATE file_aliases SET canonical_game_domain = ?
+      WHERE canonical_game_domain = ? AND canonical_mod_id = ? AND canonical_file_id = ?`,
+    [to, from, mod, file]
+  );
+  return true;
+}
+
+/** Move files whose game is still unknown once cached metadata proves it.
+ *  Only a single, unambiguous (modId -> game) pair is used; never guesses. */
+function backfillGamesFromMeta() {
+  const rows = all("SELECT mod_id, file_id FROM file_index WHERE game_domain = '' AND mod_id GLOB '[0-9]*'");
+  let moved = 0;
+  for (const row of rows) {
+    const metas = all(
+      "SELECT DISTINCT game_domain FROM mod_meta WHERE mod_id = ? AND game_id <> '' AND game_domain <> ''",
+      [row.mod_id]
+    );
+    if (metas.length !== 1) continue;
+    if (assignGame(core.text(metas[0].game_domain), row.mod_id, row.file_id, '')) moved += 1;
+  }
+  return { ok: true, moved };
+}
+
+function addLocation(gameDomain, modId, fileId, location) {
+  const full = core.text(location && location.path);
+  if (!full) return null;
+  const resolved = path.resolve(full);
+  const now = Date.now();
+  run(
+    `INSERT INTO file_locations (game_domain, mod_id, file_id, path, size, mtime, added_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(game_domain, mod_id, file_id, path) DO UPDATE SET
+       size = excluded.size, mtime = excluded.mtime, updated_at = excluded.updated_at`,
+    [core.text(gameDomain).toLowerCase(), core.text(modId), core.text(fileId), resolved,
+      Number(location && location.size) || 0, Number(location && location.mtime) || 0, now, now]
+  );
+  return resolved;
+}
+
 function candidatePaths(row, pingInfo) {
   const out = [];
+  if (row) {
+    for (const location of locationsOf(row.game_domain, row.mod_id, row.file_id)) {
+      if (location.path) out.push(path.resolve(location.path));
+    }
+  }
   if (row && row.path) out.push(path.resolve(row.path));
-  if (!pingInfo || !row || !row.filename) return out;
+  if (!pingInfo || !row || !row.filename) return Array.from(new Set(out));
   const name = NexusCollection.sanitizeFilename(row.filename);
-  if (!name) return out;
+  if (!name) return Array.from(new Set(out));
   if (pingInfo.downloadDir) out.push(path.resolve(pingInfo.downloadDir, name));
   return Array.from(new Set(out));
 }
 
 function locateFile(row, pingInfo) {
+  const found = locateAll(row, pingInfo);
+  return found.length ? found[0] : null;
+}
+
+/** Every physical copy that still exists for this logical file. */
+function locateAll(row, pingInfo) {
+  const found = [];
   for (const candidate of candidatePaths(row, pingInfo)) {
     try {
       const stat = fs.statSync(candidate);
-      if (stat.isFile()) return { path: candidate, size: stat.size, mtimeMs: stat.mtimeMs };
+      if (stat.isFile()) found.push({ path: candidate, size: stat.size, mtimeMs: stat.mtimeMs });
     } catch (_) {
       /* exact-path stat only: no directory walking */
     }
   }
-  return null;
+  return found;
 }
 
 /** Called when the UI opens. Exact-path existence checks only, no full scan. */
@@ -141,15 +227,21 @@ async function verifyAll() {
   const info = await ping();
   let checked = 0;
   let missing = 0;
+  let copies = 0;
   for (const row of rows) {
-    const found = locateFile(row, info);
+    const found = locateAll(row, info);
     checked += 1;
-    if (found) {
-      if (row.status !== 'present' || found.path !== row.path || found.size !== Number(row.size)) {
+    if (found.length) {
+      copies += found.length;
+      for (const file of found) {
+        addLocation(row.game_domain, row.mod_id, row.file_id, file);
+      }
+      const primary = found.find((file) => file.path.toLowerCase() === core.text(row.path).toLowerCase()) || found[0];
+      if (row.status !== 'present' || primary.path !== row.path || primary.size !== Number(row.size)) {
         run(
           `UPDATE file_index SET status = 'present', path = ?, size = ?, updated_at = ?
             WHERE game_domain = ? AND mod_id = ? AND file_id = ?`,
-          [found.path, found.size, Date.now(), row.game_domain, row.mod_id, row.file_id]
+          [primary.path, primary.size, Date.now(), row.game_domain, row.mod_id, row.file_id]
         );
       }
     } else if (row.status !== 'missing') {
@@ -161,7 +253,7 @@ async function verifyAll() {
       );
     }
   }
-  return { ok: true, checked, missing, bridgeConnected: !!info };
+  return { ok: true, checked, missing, copies, bridgeConnected: !!info };
 }
 
 /** Called by the router's bounded completion poll, not by a filesystem watcher. */
@@ -185,6 +277,7 @@ async function pollPending() {
     const found = locateFile(row, info);
     if (!found) continue;
     const at = Math.max(Number(row.downloaded_at) || 0, Math.round(found.mtimeMs));
+    addLocation(row.game_domain, row.mod_id, row.file_id, found);
     run(
       `UPDATE file_index SET status = 'present', path = ?, size = ?, downloaded_at = ?, updated_at = ?
         WHERE game_domain = ? AND mod_id = ? AND file_id = ?`,
@@ -226,6 +319,7 @@ async function syncFromIdmHistory(force) {
         row.file_id
       ]
     );
+    if (found) addLocation(row.game_domain, row.mod_id, row.file_id, found);
     updated += 1;
   }
   return { ok: true, updated, recordCount: records.length, bridgeConnected: history.connected };
@@ -378,40 +472,33 @@ function localHash(filename) {
   return crypto.createHash('sha1').update(String(filename || '')).digest('hex').slice(0, 16);
 }
 
-function collectionFromPath(full, downloadDir) {
-  const rel = path.relative(downloadDir, full);
-  const segments = rel.split(/[\\/]/);
-  // archives directly under Collections\ are loose files, not a collection
-  if (segments.length > 2 && segments[0] && segments[0].toLowerCase() === 'collections' && segments[1]) return segments[1];
+function collectionFromPath(full, root, collectionRoot) {
+  const roots = [];
+  if (collectionRoot) roots.push({ dir: collectionRoot, direct: true });
+  if (root) roots.push({ dir: root, direct: false });
+  for (const entry of roots) {
+    const rel = path.relative(entry.dir, full);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const segments = rel.split(/[\\/]/).filter(Boolean);
+    if (segments.length >= 2) {
+      if (entry.direct) return segments[0];
+      // downloads\Collections\<name>\<archive> — but a loose file directly
+      // under Collections\ is not a collection.
+      if (segments[0].toLowerCase() === 'collections' && segments.length >= 3) return segments[1];
+    }
+  }
   return '';
 }
 
-/** Import existing archives from the configured download directory only. */
-async function importLocal() {
-  const info = await ping();
-  const downloadDir = core.text(info && info.downloadDir);
-  if (!downloadDir || !fs.existsSync(downloadDir)) {
-    return { ok: false, error: '桥接未提供可访问的下载目录', scanned: 0, added: 0, updated: 0 };
-  }
-  const root = path.resolve(downloadDir);
-  const history = await bridge.idmHistory(false);
-  const records = Array.isArray(history.data && history.data.records) ? history.data.records : [];
+function isInside(parent, child) {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
 
-  // An imported Collection revision gives authoritative modId/fileId values.
-  // Without them, filename parsing can collide between two files of one mod.
-  const officialByFilename = new Map();
-  for (const row of all(`SELECT mod_id, file_id, filename, mod_name, author, version, game_domain, page_url
-                           FROM collection_files WHERE filename <> ''`)) {
-    const key = NexusCollection.sanitizeFilename(row.filename).toLowerCase();
-    if (key && !officialByFilename.has(key)) officialByFilename.set(key, row);
-  }
-  const occupied = new Map();
-  for (const row of all('SELECT game_domain, mod_id, file_id, filename, path FROM file_index')) {
-    occupied.set(core.resourceKey(row.game_domain, row.mod_id, row.file_id), row);
-  }
-
+function scanRoots(roots) {
   const found = [];
-  const walk = (dir, depth) => {
+  const seen = new Set();
+  const walk = (dir, depth, collectionRoot) => {
     if (depth > IMPORT_MAX_DEPTH || found.length >= IMPORT_MAX_FILES) return;
     let entries;
     try {
@@ -423,42 +510,100 @@ async function importLocal() {
       if (found.length >= IMPORT_MAX_FILES) break;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        walk(full, depth + 1);
+        walk(full, depth + 1, collectionRoot);
       } else if (entry.isFile() && /\.(zip|7z|rar)$/i.test(entry.name)) {
+        const key = full.toLowerCase();
+        if (seen.has(key)) continue;
         try {
           const stat = fs.statSync(full);
-          if (stat.isFile()) found.push({ full, name: entry.name, size: stat.size, mtimeMs: stat.mtimeMs });
+          if (!stat.isFile()) continue;
+          seen.add(key);
+          found.push({ full, name: entry.name, size: stat.size, mtimeMs: stat.mtimeMs, collectionRoot });
         } catch (_) {
           /* unreadable file: skip, never fatal */
         }
       }
     }
   };
-  walk(root, 0);
+  for (const root of roots) walk(root.dir, 0, root.collectionRoot || '');
+  return found;
+}
+
+function knownGameDomains() {
+  const map = new Map();
+  for (const row of all("SELECT game_id, game_domain FROM collection_files WHERE game_id <> '' AND game_domain <> ''")) {
+    map.set(core.text(row.game_id), core.text(row.game_domain).toLowerCase());
+  }
+  for (const row of all("SELECT game_id, game_domain FROM mod_meta WHERE game_id <> '' AND game_domain <> ''")) {
+    const key = core.text(row.game_id);
+    if (!map.has(key)) map.set(key, core.text(row.game_domain).toLowerCase());
+  }
+  // Games learned from a Collection (even before any mod metadata exists).
+  for (const row of all("SELECT game_id, game_domain FROM game_meta WHERE game_id <> '' AND game_domain <> ''")) {
+    const key = core.text(row.game_id);
+    if (!map.has(key)) map.set(key, core.text(row.game_domain).toLowerCase());
+  }
+  return map;
+}
+
+/**
+ * Resolve one archive on disk into a logical file. The identity priority is:
+ * Collection manifest (official ids + game) > IDM record URL (CDN gameId or
+ * page domain) > parsed filename > local hash. It never guesses a game.
+ */
+function resolveArchive(file, options) {
+  const parsed = parseArchiveName(file.name);
+  const match = NexusCollection.matchIdmRecord({ uri: file.name, fileName: file.name }, options.records);
+  const record = match && match.record;
+  const url = String((record && record.url) || '');
+  const cdnGameId = (url.match(/nexus-cdn\.com\/(\d+)\//i) || [])[1] || '';
+  const cdnMod = (url.match(/nexus-cdn\.com\/\d+\/(\d+)\//i) || [])[1] || '';
+  const pageMod = (url.match(/nexusmods\.com\/[^/]+\/mods\/(\d+)/i) || [])[1] || '';
+  const pageDomain = ((url.match(/nexusmods\.com\/([^/]+)\/mods\//i) || [])[1] || '').toLowerCase();
+  const hash = localHash(file.name);
+  const official = options.officialByFilename.get(NexusCollection.sanitizeFilename(file.name).toLowerCase());
+
+  let modId = core.text(official && official.mod_id) || parsed.modId || cdnMod || pageMod || ('local:' + hash);
+  let fileId = core.text(official && official.file_id) || parsed.fileId || hash;
+  const gameDomain = core.text(official && official.game_domain).toLowerCase() ||
+    pageDomain ||
+    options.gameDomains.get(cdnGameId) ||
+    '';
+  return { parsed, record, modId, fileId, gameDomain, hash, official, recordUrl: url };
+}
+
+/**
+ * Adopt existing archives into the library. Exported for tests; the caller
+ * passes already-scanned files so the same code can be exercised without the
+ * bridge. One logical file may have several physical copies (file_locations);
+ * each containing collection folder becomes a tag.
+ */
+function adoptFiles(files, options) {
+  const opts = options || {};
+  const records = Array.isArray(opts.records) ? opts.records : [];
+  const officialByFilename = new Map();
+  for (const row of all(`SELECT mod_id, file_id, filename, mod_name, author, version, game_domain, page_url
+                           FROM collection_files WHERE filename <> ''`)) {
+    const key = NexusCollection.sanitizeFilename(row.filename).toLowerCase();
+    if (key && !officialByFilename.has(key)) officialByFilename.set(key, row);
+  }
+  const context = { records, officialByFilename, gameDomains: knownGameDomains() };
+  const occupied = new Map();
+  for (const row of all('SELECT game_domain, mod_id, file_id, filename, path FROM file_index')) {
+    occupied.set(core.resourceKey(row.game_domain, row.mod_id, row.file_id), row);
+  }
 
   let added = 0;
   let updated = 0;
+  let duplicates = 0;
   let linkedToIdm = 0;
   let collisionAvoided = 0;
   const now = Date.now();
-  for (const file of found) {
-    const parsed = parseArchiveName(file.name);
-    const match = NexusCollection.matchIdmRecord({ uri: file.name, fileName: file.name }, records);
-    const record = match && match.record;
+  for (const file of files) {
+    const resolved = resolveArchive(file, context);
+    let { modId, fileId, gameDomain, parsed, record, official, hash } = resolved;
     if (record) linkedToIdm += 1;
-    const url = String((record && record.url) || '');
-    const cdnMod = (url.match(/nexus-cdn\.com\/\d+\/(\d+)\//i) || [])[1] || '';
-    const pageMod = (url.match(/nexusmods\.com\/[^/]+\/mods\/(\d+)/i) || [])[1] || '';
-    const hash = localHash(file.name);
-    const localKey = 'local:' + hash;
-    const official = officialByFilename.get(NexusCollection.sanitizeFilename(file.name).toLowerCase());
-    let modId = core.text(official && official.mod_id) || parsed.modId || cdnMod || pageMod || localKey;
-    let fileId = core.text(official && official.file_id) || parsed.fileId || hash;
-    // Evidence only: a manifest row, a real IDM/Nexus URL, or nothing.
-    // Never guess "skyrim" for an unknown game (that is how the old rows got
-    // a wrong page URL and no usable game key).
-    const gameDomain = core.text(official && official.game_domain).toLowerCase() ||
-      ((url.match(/nexusmods\.com\/([^/]+)\/mods\//i) || [])[1] || '').toLowerCase();
+
     const key = core.resourceKey(gameDomain, modId, fileId);
     const clash = occupied.get(key);
     if (clash && clash.filename !== file.name) {
@@ -467,19 +612,24 @@ async function importLocal() {
     }
     const finalKey = core.resourceKey(gameDomain, modId, fileId);
     const page = core.text(official && official.page_url) ||
-      (/nexusmods\.com\/[^/]+\/mods\//i.test(url) ? url :
-        (gameDomain && modId !== localKey
+      (/nexusmods\.com\/[^/]+\/mods\//i.test(resolved.recordUrl) ? resolved.recordUrl :
+        (gameDomain && modId !== 'local:' + hash
           ? 'https://www.nexusmods.com/' + gameDomain + '/mods/' + modId + '?tab=files&file_id=' + fileId
           : ''));
     const downloadedAt = (record && Date.parse(record.dateAdded)) || Math.round(file.mtimeMs) || now;
     const exists = find(modId, fileId, gameDomain);
+    const primaryPath = exists && exists.path && fs.existsSync(exists.path)
+      ? exists.path
+      : path.resolve(file.full);
+
     run(
       `INSERT INTO file_index
         (game_domain, mod_id, file_id, filename, size, mod_page, mod_name, author, version,
          downloaded_at, path, status, updated_at, official_mod_id, official_file_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'present', ?, ?, ?)
        ON CONFLICT(game_domain, mod_id, file_id) DO UPDATE SET
-         path = excluded.path,
+         path = CASE WHEN file_index.path = '' OR file_index.path = excluded.path
+                     THEN excluded.path ELSE file_index.path END,
          size = CASE WHEN file_index.size = 0 THEN excluded.size ELSE file_index.size END,
          mod_page = CASE WHEN file_index.mod_page = '' THEN excluded.mod_page ELSE file_index.mod_page END,
          mod_name = CASE WHEN file_index.mod_name = '' THEN excluded.mod_name ELSE file_index.mod_name END,
@@ -493,13 +643,23 @@ async function importLocal() {
         core.text(official && official.mod_name) || parsed.name,
         core.text(official && official.author),
         core.text(official && official.version) || parsed.version,
-        downloadedAt, file.full, now,
+        downloadedAt, primaryPath, now,
         core.text(official && official.mod_id), core.text(official && official.file_id)]
     );
-    occupied.set(finalKey, { game_domain: gameDomain, mod_id: modId, file_id: fileId, filename: file.name, path: file.full });
+    addLocation(gameDomain, modId, fileId, {
+      path: file.full, size: file.size, mtime: file.mtimeMs
+    });
+    // A renamed / moved archive replaces a primary path that no longer exists.
+    if (exists && (!exists.path || !fs.existsSync(exists.path))) {
+      run('UPDATE file_index SET path = ?, updated_at = ? WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+        primaryPath, now, gameDomain, modId, fileId
+      ]);
+    }
+    occupied.set(finalKey, {
+      game_domain: gameDomain, mod_id: modId, file_id: fileId, filename: file.name, path: file.full
+    });
 
-    // A folder under Collections\ is a tag, not an ownership column.
-    const folder = collectionFromPath(file.full, root);
+    const folder = collectionFromPath(file.full, file.root, file.collectionRoot);
     if (folder) {
       links.upsertLink({
         collectionId: folder,
@@ -510,20 +670,100 @@ async function importLocal() {
         manifestVersion: core.text(official && official.version)
       });
     }
-    if (exists) updated += 1;
-    else added += 1;
+    if (exists) {
+      updated += 1;
+      if (exists.path && exists.path.toLowerCase() !== path.resolve(file.full).toLowerCase()) duplicates += 1;
+    } else {
+      added += 1;
+    }
   }
+  return { added, updated, duplicates, linkedToIdm, collisionAvoided };
+}
+
+/**
+ * Derive collection tags from the real locations on disk. This repairs old
+ * rows whose single collection column did not match the folder the archive
+ * was actually stored in, and tags every physical copy of a file.
+ */
+async function locationCollectionTags() {
+  const info = await ping();
+  const root = core.text(info && info.downloadDir);
+  if (!root) return [];
+  const rootPath = path.resolve(root);
+  const collectionRoot = core.text(info && info.collectionRoot)
+    ? path.resolve(core.text(info.collectionRoot))
+    : path.join(rootPath, 'Collections');
+  const collectionPath = fs.existsSync(collectionRoot) ? collectionRoot : '';
+  return all('SELECT game_domain, mod_id, file_id, path FROM file_locations')
+    .map((row) => {
+      const collectionId = collectionFromPath(row.path, rootPath, collectionPath);
+      return collectionId ? {
+        collectionId,
+        gameDomain: row.game_domain,
+        modId: row.mod_id,
+        fileId: row.file_id
+      } : null;
+    })
+    .filter(Boolean);
+}
+
+/** Import existing archives from the bridge's download + collection roots. */
+let importPromise = null;
+function importLocal() {
+  if (importPromise) return importPromise;
+  importPromise = importLocalOnce().finally(() => { importPromise = null; });
+  return importPromise;
+}
+
+async function importLocalOnce() {
+  const info = await ping();
+  const downloadDir = core.text(info && info.downloadDir);
+  if (!downloadDir || !fs.existsSync(downloadDir)) {
+    return { ok: false, error: '桥接未提供可访问的下载目录', scanned: 0, added: 0, updated: 0 };
+  }
+  const root = path.resolve(downloadDir);
+  const collectionRoot = core.text(info && info.collectionRoot)
+    ? path.resolve(core.text(info.collectionRoot))
+    : path.join(root, 'Collections');
+  const roots = [{ dir: root, collectionRoot: fs.existsSync(collectionRoot) ? collectionRoot : '' }];
+  if (fs.existsSync(collectionRoot) && !isInside(root, collectionRoot)) {
+    roots.push({ dir: collectionRoot, collectionRoot });
+  }
+
+  const files = scanRoots(roots).map((file) => Object.assign(file, { root }));
+  const knownPaths = new Set();
+  for (const row of all("SELECT path FROM file_index WHERE path <> ''")) knownPaths.add(String(row.path).toLowerCase());
+  for (const row of all('SELECT path FROM file_locations')) knownPaths.add(String(row.path).toLowerCase());
+  const pending = files.filter((file) => !knownPaths.has(path.resolve(file.full).toLowerCase()));
+
+  // Nothing new on disk: skip the (slow) IDM history read entirely. This is
+  // what makes startup adoption cheap after the first upgrade run.
+  if (!pending.length) {
+    return {
+      ok: true, scanned: files.length, added: 0, updated: 0, duplicates: 0,
+      linkedToIdm: 0, collisionAvoided: 0, recordCount: 0, dir: root,
+      collectionRoot: fs.existsSync(collectionRoot) ? collectionRoot : '',
+      unchanged: true, truncated: files.length >= IMPORT_MAX_FILES,
+      dedupe: { ok: true, groups: 0, removed: 0, aliases: 0, renamed: 0 }
+    };
+  }
+
+  const history = await bridge.idmHistory(false);
+  const records = Array.isArray(history.data && history.data.records) ? history.data.records : [];
+  const adopted = adoptFiles(pending, { records });
   const dedupe = canonicalizeIndex();
   return {
     ok: true,
-    scanned: found.length,
-    added,
-    updated,
-    linkedToIdm,
-    collisionAvoided,
+    scanned: files.length,
+    added: adopted.added,
+    updated: adopted.updated,
+    duplicates: adopted.duplicates,
+    linkedToIdm: adopted.linkedToIdm,
+    collisionAvoided: adopted.collisionAvoided,
     recordCount: records.length,
     dir: root,
-    truncated: found.length >= IMPORT_MAX_FILES,
+    collectionRoot: fs.existsSync(collectionRoot) ? collectionRoot : '',
+    truncated: files.length >= IMPORT_MAX_FILES,
     dedupe
   };
 }
@@ -588,6 +828,14 @@ function canonicalizeIndex() {
     );
     run('UPDATE collection_files SET local_mod_id = ?, local_file_id = ? WHERE local_mod_id = ? AND local_file_id = ?', [
       toMod, toFile, fromMod, fromFile
+    ]);
+    run(
+      `UPDATE OR IGNORE file_locations SET game_domain = ?, mod_id = ?, file_id = ?
+        WHERE game_domain = ? AND mod_id = ? AND file_id = ?`,
+      [toGame, toMod, toFile, fromGame, fromMod, fromFile]
+    );
+    run('DELETE FROM file_locations WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+      fromGame, fromMod, fromFile
     ]);
     run(
       `UPDATE OR IGNORE collection_file_links SET game_domain = ?, mod_id = ?, file_id = ?
@@ -694,6 +942,9 @@ function pruneStaleRows() {
     run('DELETE FROM file_index WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
       row.game_domain, row.mod_id, row.file_id
     ]);
+    run('DELETE FROM file_locations WHERE game_domain = ? AND mod_id = ? AND file_id = ?', [
+      row.game_domain, row.mod_id, row.file_id
+    ]);
     removed += 1;
   }
   return { ok: true, removed };
@@ -713,5 +964,12 @@ module.exports = {
   pruneStaleRows,
   list,
   deduped,
-  checkDuplicate
+  checkDuplicate,
+  locationsOf,
+  addLocation,
+  assignGame,
+  backfillGamesFromMeta,
+  adoptFiles,
+  scanRoots,
+  locationCollectionTags
 };

@@ -316,6 +316,11 @@ async function copyDiagnostic() {
 }
 
 function bind() {
+  // The manifest is the single source of truth for the extension version.
+  const versionLine = $('versionLine');
+  if (versionLine && chrome.runtime.getManifest) {
+    versionLine.textContent = 'v' + chrome.runtime.getManifest().version + ' · IDM 接管';
+  }
   $('enabled').addEventListener('change', (e) => saveToggle({ enabled: e.target.checked }));
   $('clickDownload').addEventListener('change', (e) => saveToggle({ clickDownload: e.target.checked }));
   $('autoIntercept').addEventListener('change', (e) => saveToggle({ autoIntercept: e.target.checked }));

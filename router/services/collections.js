@@ -47,6 +47,16 @@ const COLLECTION_QUERY = `query CollectionRevision ($slug: String!, $domainName:
   }
 }`;
 
+const COLLECTION_GAME_QUERY = `query CollectionGame ($slug: String!) {
+  collection (slug: $slug) {
+    name
+    slug
+    game { id domainName name }
+  }
+}`;
+const GAME_CACHE_MS = 6 * 60 * 60 * 1000;
+const gameCache = new Map();
+
 function pick(item, names) {
   for (const name of names) {
     const value = item && item[name];
@@ -603,6 +613,7 @@ function linkCollectionFiles(collectionId) {
     });
     linked += 1;
   }
+  if (game) assignCollectionGame(id, game);
   return linked;
 }
 
@@ -625,16 +636,114 @@ function filesOf(collectionId) {
   );
 }
 
+/** Resolve a collection's game from its slug only (official public API). */
+async function fetchCollectionGame(slug) {
+  const key = core.text(slug).toLowerCase();
+  if (!/^[a-z0-9_-]{2,64}$/.test(key)) return null;
+  const cached = gameCache.get(key);
+  if (cached && Date.now() - cached.at < GAME_CACHE_MS) return cached.value;
+  let value = null;
+  try {
+    const response = await fetch(GRAPHQL_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: COLLECTION_GAME_QUERY, variables: { slug: key }, operationName: 'CollectionGame' }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    });
+    if (response.ok) {
+      const payload = await response.json();
+      const collection = payload && payload.data && payload.data.collection;
+      const game = collection && collection.game;
+      if (game && game.domainName) {
+        value = {
+          name: core.text(collection.name),
+          gameDomain: core.text(game.domainName).toLowerCase(),
+          gameId: core.text(game.id),
+          gameName: core.text(game.name)
+        };
+        run(
+          `INSERT INTO game_meta (game_domain, game_id, name, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(game_domain) DO UPDATE SET
+             game_id = CASE WHEN excluded.game_id <> '' THEN excluded.game_id ELSE game_meta.game_id END,
+             name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE game_meta.name END,
+             updated_at = excluded.updated_at`,
+          [value.gameDomain, value.gameId, value.gameName, Date.now()]
+        );
+      }
+    }
+  } catch (_) {
+    /* offline: try again on a later start */
+  }
+  gameCache.set(key, { value, at: Date.now() });
+  return value;
+}
+
+/** Files can be pre-game when adopted from a 0.3.x folder. A collection's
+ *  official game is evidence, so move those rows into that game. */
+function assignCollectionGame(collectionId, gameDomain) {
+  const game = core.text(gameDomain).toLowerCase();
+  if (!game) return 0;
+  let moved = 0;
+  for (const link of all('SELECT mod_id, file_id FROM collection_file_links WHERE collection_id = ?', [core.text(collectionId)])) {
+    const empty = get("SELECT * FROM file_index WHERE game_domain = '' AND mod_id = ? AND file_id = ?", [
+      link.mod_id, link.file_id
+    ]);
+    if (empty && indexer.assignGame(game, link.mod_id, link.file_id, '')) moved += 1;
+  }
+  return moved;
+}
+
+/** Resolve games for folder-only collection tags such as "Name [slug]". */
+async function resolveFolderGames() {
+  const knownMeta = new Set(all('SELECT id FROM collection_meta').map((row) => row.id));
+  const slugPattern = /\[([A-Za-z0-9_-]{2,64})\]\s*$/;
+  const perFile = new Map();
+  for (const link of links.allLinks()) {
+    if (knownMeta.has(link.collection_id)) continue;
+    const match = slugPattern.exec(core.text(link.collection_id));
+    if (!match) continue;
+    const empty = get("SELECT mod_id, file_id FROM file_index WHERE game_domain = '' AND mod_id = ? AND file_id = ?", [
+      link.mod_id, link.file_id
+    ]);
+    if (!empty) continue;
+    const key = core.resourceKey('', link.mod_id, link.file_id);
+    if (!perFile.has(key)) perFile.set(key, { modId: link.mod_id, fileId: link.file_id, slugs: new Set() });
+    perFile.get(key).slugs.add(match[1]);
+  }
+  if (!perFile.size) return { ok: true, files: 0, moved: 0, games: [] };
+
+  const domainsBySlug = new Map();
+  for (const slug of new Set([...perFile.values()].flatMap((item) => [...item.slugs]))) {
+    const game = await fetchCollectionGame(slug);
+    if (game) domainsBySlug.set(slug, game.gameDomain);
+  }
+  let moved = 0;
+  const games = new Set();
+  for (const item of perFile.values()) {
+    const domains = new Set([...item.slugs].map((slug) => domainsBySlug.get(slug)).filter(Boolean));
+    if (domains.size !== 1) continue; // unresolved or ambiguous: leave unknown
+    const game = [...domains][0];
+    if (indexer.assignGame(game, item.modId, item.fileId, '')) {
+      moved += 1;
+      games.add(game);
+    }
+  }
+  return { ok: true, files: perFile.size, moved, games: [...games] };
+}
+
 module.exports = {
   importManifest,
   importFromUrl,
   rebindLocal,
   fetchCollectionRevision,
+  fetchCollectionGame,
   parseCollectionInput,
   canonicalId,
   mergeDuplicateCollections,
   linkCollectionFiles,
   linkAllCollectionFiles,
+  resolveFolderGames,
+  assignCollectionGame,
   filesOf,
   list,
   items,

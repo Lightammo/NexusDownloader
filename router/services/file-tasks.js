@@ -213,6 +213,9 @@ function gameNames() {
     const key = core.text(row.game_domain).toLowerCase();
     if (row.name) map.set(key, core.text(row.name));
   }
+  for (const row of all("SELECT game_domain, name FROM game_meta WHERE name <> ''")) {
+    map.set(core.text(row.game_domain).toLowerCase(), core.text(row.name));
+  }
   return map;
 }
 
@@ -278,6 +281,27 @@ function statsByGame() {
   }));
 }
 
+/** Any present archive that predates the task model becomes a completed task.
+ *  This is the 0.3.2 -> 1.0.0 path: local files are not "new downloads", but
+ *  they still belong in the task view. Idempotent. */
+function backfillFromIndex() {
+  const now = Date.now();
+  const result = run(
+    `INSERT OR IGNORE INTO file_tasks
+      (game_domain, mod_id, file_id, filename, size, mod_name, version, status,
+       completed_at, created_at, updated_at, official_mod_id, official_file_id)
+     SELECT game_domain, mod_id, file_id, filename, size, mod_name, version, 'completed',
+            CASE WHEN downloaded_at > 0 THEN downloaded_at ELSE ? END,
+            CASE WHEN downloaded_at > 0 THEN downloaded_at ELSE ? END,
+            CASE WHEN updated_at > 0 THEN updated_at ELSE ? END,
+            official_mod_id, official_file_id
+       FROM file_index
+      WHERE status = 'present'`,
+    [now, now, now]
+  );
+  return { ok: true, added: Number(result.changes) || 0 };
+}
+
 /** Move legacy `tasks` rows into file tasks (idempotent, for existing users). */
 function migrateLegacyTasks() {
   const rows = all('SELECT * FROM tasks');
@@ -327,6 +351,7 @@ module.exports = {
   reconcile,
   listTasks,
   statsByGame,
+  backfillFromIndex,
   migrateLegacyTasks,
   gameNames
 };
