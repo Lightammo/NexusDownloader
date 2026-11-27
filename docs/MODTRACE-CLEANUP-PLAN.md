@@ -2,6 +2,7 @@
 
 > **执行状态（2026-11-28）**：Phase 2 的死代码清理（Vortex 导入、猜游戏探测、无效多选、`/api/download`）
 > 与 Phase 3 的核心项（文件任务状态、canonical collection id、查询性能、可测性）已随 schema v2 重构落地；
+> 版本已统一到 1.0.0（extension / bridge / router），旧的 0.3.2 归档接管与多副本去重也已补上。
 > 现状与 API 以 `docs/MODTRACE.md` 为准。尚未执行：浏览开关单一真源、`mod_meta.source` 列、PS1 编码、自启安装器。
 >
 > 状态：原方案，基线快照 `96878ae`（`feature/modtrace-1.0.0`）。

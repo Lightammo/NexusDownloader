@@ -17,7 +17,7 @@ Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行─�
 
 三者都跑在本机，不需要自建服务器、数据库或 API Key。桥接只监听回环地址。
 
-> 当前版本 **v0.3.2**，面向 Windows。单文件一键下载和合集批量下载都可用，Nexus 免费账号即可。
+> 当前版本 **v1.0.0**，面向 Windows。单文件一键下载、合集批量下载和本地 Mod 资源管理器都可用，Nexus 免费账号即可。
 >
 > **快速导航**：[功能](#功能) · [前置条件](#前置条件) · [安装](#安装) · [联调](#联调确认三层真的接上了) · [日常使用](#日常使用) · [配置](#配置) · [排错](#常见故障排查) · [卸载](#卸载--清理)
 
@@ -124,7 +124,7 @@ node .\tools\test-bridge.js ping
 ```json
 {
   "ok": true,
-  "bridge": "0.3.2",
+  "bridge": "1.0.0",
   "idmPath": "C:\\Program Files (x86)\\Internet Download Manager\\IDMan.exe",
   "idmExists": true,
   "downloadDir": "C:\\Users\\YourName\\Downloads\\Nexus",
@@ -165,6 +165,20 @@ powershell -ExecutionPolicy Bypass -File .\bridge\install-autostart.ps1
 如果显示“未连接”，先回到第 2 步确认桥接在运行，再点弹窗底部的“刷新状态”。
 
 > 重新加载扩展后，已经打开的 Nexus 页面不会自动注入新脚本，需要刷新页面。桥接代码改动后要重启桥接，扩展“重新加载”不会重启它。
+
+### 从 0.3.2 升级到 1.0.0
+
+1. **扩展**：在扩展管理页点“重新加载”（版本号应变成 1.0.0）；已打开的 Nexus 页面刷新一次。
+2. **桥接**：运行 `.\bridge\start.ps1 -Restart`（1.0.0 的扩展会检查桥接版本）。
+3. **本地资源管理器（可选）**：启动 `.\router\start.ps1`。首次启动会自动接管现有归档：
+   - 有界扫描 `downloads\` 与 `downloads\Collections\`（深度 ≤4、最多 2000 个归档）；
+   - 用文件名 / Collection 清单 / IDM 记录识别 mod 与游戏，识别不了就归入「未识别游戏」，**不猜**；
+   - 同一归档出现在多个 Collection 目录时只算一个文件，所有物理副本和所在目录标签都会保留；
+   - 索引库自动升级并留备份 `router\data\modtrace.db.pre-v2.*.bak`；
+   - 首次可能要十几秒（读 IDM 历史、解析 Collection 所属游戏），之后启动只做增量扫描。
+4. **去重**：升级后本地已有文件会被索引识别，扩展的重复检查会直接跳过，不会重新下载。
+
+> 升级不会移动、重命名、删除或重新下载任何已有归档。router 未启动时，主下载链路与原有去重行为完全不变。
 
 ---
 
@@ -406,4 +420,4 @@ docs/             开发文档
 
 本项目采用 MIT License，详见 [LICENSE](LICENSE)。
 
-> 项目由 DeepSeek Harness 生成并迭代（MVP v1 → v0.3.2）。
+> 项目由 DeepSeek Harness 生成并迭代（MVP v1 → v0.3.2 → v1.0.0 本地资源管理器）。

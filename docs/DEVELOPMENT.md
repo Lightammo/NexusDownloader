@@ -1,6 +1,6 @@
 # Nexus Downloader 开发文档
 
-> 适用版本：**v0.3.2**（extension / bridge 同版本）
+> 适用版本：**v1.0.0**（extension / bridge 同版本；router 独立进程同为 1.0.0）
 > 最后更新：2026-11-05
 > 面向：维护者、二次开发、排查 Nexus 页面变化
 > 文档分工：README 负责安装、联调、排错、卸载；本文负责架构、接口、实现细节、测试与发布。
@@ -650,7 +650,7 @@ node --check bridge\idm-history.js
 ```
 
 当前单测：`test-nexus-utils` 17 项、`test-collection-utils` 22 项、`test-queue-pacing` 11 项、
-`test-challenge-utils` 10 项、`test-idm-history` 8 项、`test-modtrace` 10 项、`test-router-model` 12 项（临时 DB）。
+`test-challenge-utils` 10 项、`test-idm-history` 8 项、`test-modtrace` 10 项、`test-router-model` 16 项（临时 DB）。
 `print-collection.js` 只依赖公开 GraphQL，是"schema 变了"的哨兵。
 
 ### 9.2 手动回归矩阵
