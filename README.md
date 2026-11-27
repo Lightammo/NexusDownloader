@@ -1,25 +1,30 @@
 # Nexus Downloader
 
-把 Nexus Mods 的下载交给 Internet Download Manager（IDM）。
+把 Nexus Mods 的下载交给 Internet Download Manager（IDM），并把下载过的 Mod 整理成本地资源库。
 
-本项目由三部分组成：
+本项目由四部分组成（其中 ModTrace 可选）：
 
 | 组件 | 作用 | 运行位置 |
 |---|---|---|
-| Chrome / Edge 扩展 | 在 Nexus 页面内拦截下载、换取签名 CDN 直链、提供合集下载面板 | 浏览器 |
+| Chrome / Edge 扩展 | 在 Nexus 页面内拦截下载、换取签名 CDN 直链、提供合集下载面板，并向 ModTrace 静默上报 | 浏览器 |
 | 本地 Node 桥接 | 校验链接与目标目录，调用 IDM 命令行 | 本机 `127.0.0.1:38765` |
+| ModTrace 本地资源管理器（可选） | 按游戏索引本地归档、文件级任务、Collection 标签、硬链接 Dropzone | 本机 `127.0.0.1:38766` |
 | Internet Download Manager | 真正下载文件 | 本机 |
 
 ```
 Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行──▶  IDM  ──▶  下载目录
 （页面内换直链）              127.0.0.1:38765           IDMan.exe
+       │
+       └── HTTP（静默登记 / 去重）──▶  ModTrace router  127.0.0.1:38766（可选）
+                                          └── 只读 ──▶ 下载目录 / 桥接 / IDM 历史 / 公开 GraphQL
 ```
 
-三者都跑在本机，不需要自建服务器、数据库或 API Key。桥接只监听回环地址。
+所有组件都跑在本机，不需要自建服务器或 API Key。桥接和 router 都只监听回环地址。
+**下载执行始终是「扩展 → 桥接 → IDM」**；ModTrace 只读取下载目录和桥接接口，不转发、不接管下载。
 
 > 当前版本 **v1.0.0**，面向 Windows。单文件一键下载、合集批量下载和本地 Mod 资源管理器都可用，Nexus 免费账号即可。
 >
-> **快速导航**：[功能](#功能) · [前置条件](#前置条件) · [安装](#安装) · [联调](#联调确认三层真的接上了) · [日常使用](#日常使用) · [配置](#配置) · [排错](#常见故障排查) · [卸载](#卸载--清理)
+> **快速导航**：[功能](#功能) · [前置条件](#前置条件) · [安装](#安装) · [联调](#联调确认链路真的接上了) · [日常使用](#日常使用) · [配置](#配置) · [排错](#常见故障排查) · [卸载](#卸载--清理)
 
 ---
 
@@ -29,6 +34,8 @@ Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行─�
 - **合集批量下载**：打开合集页，右下角面板列出全部 mod；可多选、限速下发、按合集建目录、自动去重、断点续跑。
 - **兜底接管**：浏览器自己发起的 Nexus 下载也会被取消并转交 IDM（可在扩展弹窗关闭）。
 - **手动发送**：在扩展弹窗粘贴 Nexus/CDN 直链直接交给 IDM，便于排查。
+- **本地 Mod 资源库（ModTrace，可选）**：按**游戏**整理已有归档（`game + mod_id + file_id` 唯一），一个文件可以挂多个 Collection 标签，也可以散装；同一个归档在多个合集目录里只算一个文件，但保留全部物理副本。提供文件级下载任务、完整性检查、浏览记录和硬链接 Dropzone。
+- **升级接管旧数据**：从 0.3.2 升到 1.0.0 时，首次启动会接管 `downloads\` 与 `downloads\Collections\` 下已有归档，而不是只处理新下载；不移动、不删除、不重新下载。
 - **不绕过人机验证**：遇到 Cloudflare 会暂停并提示你完成验证，不会假装成功。
 
 ---
@@ -39,12 +46,12 @@ Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行─�
 |---|---|---|
 | Windows | Windows 10 / 11（实测 Windows 11） | 桥接、IDM 和 PowerShell 脚本的运行环境 |
 | Chrome 或 Edge | Chromium 109+（实测 Edge 157 / Chrome 156） | 加载 MV3 扩展 |
-| Node.js | 18+（实测 24.9.0） | 运行本地桥接和测试脚本 |
+| Node.js | 22.5+（实测 24.9.0） | 运行桥接、router 和测试脚本；router 使用内置 `node:sqlite`，低于 22.5 无法启动（只跑下载链路时 18+ 也可） |
 | Internet Download Manager | 6.x（实测 6.42b63） | 实际下载 |
-| PowerShell | 5.1+（Windows 自带） | 启动桥接、配置 IDM |
+| PowerShell | 5.1+（Windows 自带） | 启动桥接 / router、配置 IDM |
 | Nexus Mods 账号 | 免费账号即可 | 页面内换直链需要登录态；扩展不保存账号密码 |
 
-`native-host/` 是可选的实验性 Native Messaging 宿主，**主流程不需要安装**，也不需要 Nexus API Key。按下面的三步安装 IDM、桥接和扩展即可。
+`native-host/` 是可选的实验性 Native Messaging 宿主，**主流程不需要安装**，也不需要 Nexus API Key。按下面的步骤安装 IDM、桥接和扩展；最后一步的 ModTrace 也是可选的。
 
 ---
 
@@ -166,6 +173,48 @@ powershell -ExecutionPolicy Bypass -File .\bridge\install-autostart.ps1
 
 > 重新加载扩展后，已经打开的 Nexus 页面不会自动注入新脚本，需要刷新页面。桥接代码改动后要重启桥接，扩展“重新加载”不会重启它。
 
+### 4. 启动本地资源管理器 ModTrace（可选）
+
+ModTrace 是独立的本地进程，不参与下载执行；建议桥接启动后再开。它使用 Node 内置 `node:sqlite`，所以要求 Node 22.5+。
+
+1. 启动：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\router\start.ps1
+```
+
+会启动隐藏的 Node router 进程和托盘图标，面板地址：`http://127.0.0.1:38766/`。
+
+2. **独立验证**：
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:38766/api/status | ConvertTo-Json -Depth 3
+```
+
+正常返回包含 `"ok": true`、`"version": "1.0.0"`、`"bridge": true`；`indexCount` / `taskCount` 是当前索引与任务数。
+
+3. 首次启动会自动接管本地已有归档（见下一节），数据都在 `router\data\`：
+
+| 位置 | 内容 |
+|---|---|
+| `router\data\modtrace.db` | SQLite：文件索引、物理副本、文件任务、Collection 标签、浏览记录、元数据 |
+| `router\data\meta\` | Mod 简介图缓存 |
+| `router\data\config.json` | 面板开关（浏览记录/暂停/ Dropzone 模板等） |
+| `router\data\dropzone-state.json` | 已创建的临时硬链接入口，用于清理 |
+| `router\data\modtrace.db.pre-v2.*.bak` | 旧版索引升级前自动备份 |
+
+4. 停止与卸载：
+
+```powershell
+# 停止（等价于托盘“退出”）
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:38766/api/exit -Body '{}' -ContentType 'application/json'
+
+# 卸载托盘/启动项，保留数据
+powershell -ExecutionPolicy Bypass -File .\router\uninstall.ps1
+```
+
+> 目前只有桥接有开机自启安装脚本（`bridge\install-autostart.ps1`）；router 没有自启安装器，需要的话手动把 `router\start.ps1` 放进启动目录。`router\uninstall.ps1` 不会删除 `router\data\`。
+
 ### 从 0.3.2 升级到 1.0.0
 
 1. **扩展**：在扩展管理页点“重新加载”（版本号应变成 1.0.0）；已打开的 Nexus 页面刷新一次。
@@ -182,7 +231,7 @@ powershell -ExecutionPolicy Bypass -File .\bridge\install-autostart.ps1
 
 ---
 
-## 联调：确认三层真的接上了
+## 联调：确认链路真的接上了
 
 这一节是从“装好了”到“能下载”的关键，建议按顺序走一遍。
 
@@ -191,22 +240,29 @@ powershell -ExecutionPolicy Bypass -File .\bridge\install-autostart.ps1
 ```
 Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行──▶  IDM
    页面内换直链              127.0.0.1:38765          IDMan.exe /n /d ... /p ...
+        │
+        └── HTTP（静默登记 / 去重）──▶  ModTrace router  127.0.0.1:38766（可选）
+                                            └── 只读 ──▶  downloads\ / 桥接 / IDM 历史 / 公开 GraphQL
 ```
 
 - **桥接必须先启动**，扩展才能连接。扩展不会自己拉起桥接。
-- 扩展里的桥接地址是**固定写死**的 `http://127.0.0.1:38765`。**没有“填写服务器地址”的设置项**，也不需要在弹窗里填 `http://localhost:3000` 之类的地址。
-- **没有首次配对 / 授权流程**：桥接只监听回环地址、无鉴权，扩展直接连。也正因如此，不要把 38765 端口暴露到局域网或公网。
+- **router 是可选的旁路**：不启动只影响资源库/任务/浏览记录，不影响下载、IDM 转发和原有去重。启动后它会读取桥接的 `/ping`、`/check`、`/idmHistory`，只读扫描下载目录，并用 N 网公开 GraphQL 补全 Mod 元数据、解析目录形式的 Collection 所属游戏。
+- 扩展里的桥接地址固定写死为 `http://127.0.0.1:38765`，router 地址固定写死为 `http://127.0.0.1:38766`；**没有“填写服务器地址”的设置项**，也**没有首次配对 / 授权流程**。
+- 两个端口都只监听回环地址且无鉴权，不要暴露到局域网或公网。改端口需要同时改扩展并重新加载，一般不建议。
 - 换直链发生在 Nexus 页面内，使用你当前浏览器的登录 Cookie；扩展不保存 Nexus 账号密码。
-- 一般不建议改端口；如果改了 `NEXUS_BRIDGE_PORT`，扩展也要同步修改并重新加载，否则连不上。
 
-### 三层自检
+### 端到端自检（四层）
 
 | 检查项 | 操作 | 正常表现 |
 |---|---|---|
 | 桥接进程 | `node .\tools\test-bridge.js ping` | `"ok": true`、`"idmExists": true` |
 | 扩展 → 桥接 | 点扩展图标 | “已连接”“IDM 已找到” |
 | 扩展 → Nexus | 登录 Nexus，打开任意 Mod 的 Files 页 | 页面正常加载，扩展图标可用 |
-| 端到端 | 点一次 **Manual download** | toast 显示“已交给 IDM”，`bridge\bridge.log` 出现 `spawned`，文件落到 `downloadDir` |
+| router 进程（可选） | `Invoke-RestMethod http://127.0.0.1:38766/api/status` | `ok: true`、`version: 1.0.0`、`bridge: true` |
+| 扩展 → router（可选） | 扩展弹窗“本地助手” | “已连接”；未启动则“本地助手未连接” |
+| router → 本地库（可选） | 打开 `http://127.0.0.1:38766/` | 资源库按游戏分组；`indexCount` 是逻辑文件数，多副本只加 `copies` 不新增行 |
+| 端到端（单文件） | 点一次 **Manual download** | toast 显示“已交给 IDM”，`bridge\bridge.log` 出现 `spawned`，文件落到 `downloadDir`；router 任务从“已交给 IDM”变“已落盘” |
+| 端到端（router 接管） | 切换到资源库 | 升级前已有的归档也在列表里；同一文件显示“N 份副本”而不是 N 行 |
 
 ### 最小验证路径（单文件）
 
@@ -279,19 +335,34 @@ Get-Content .\bridge\bridge.log -Tail 5
 
 ### 本地 Mod 资源管理器（ModTrace，可选）
 
-如果想把下载过的归档也管起来，可以启动 ModTrace（独立本地进程，端口 38766）：
+启动方式见“安装”第 4 步，面板是 `http://127.0.0.1:38766/`。它是旁路进程：router 没启动时，页面下载、合集下发、IDM 去重都不受影响，扩展弹窗只会显示“本地助手未连接”。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\router\start.ps1
-# 面板 http://127.0.0.1:38766/
-```
+**资源库**
 
-- 资源按**游戏**组织：`(game, mod_id, file_id)` 全局唯一，不同游戏的 mod 不互通。
-- Collection 只是**来源标签**：一个文件可以属于多个 Collection，也可以散装；不按 Collection 分文件夹。
-- 面板提供：按游戏浏览的文件索引、文件级下载任务、浏览记录、Collection 完整性检查、硬链接 Dropzone。
-- 扩展只做静默联动：交给 IDM 后登记 `pending`，落盘后自动转「已落盘」。router 没启动时，下载与去重完全不受影响。
-- 数据只在本机 `router\data\`。首次启动会把旧索引升级到 v2，并在同目录留 `modtrace.db.pre-v2.*.bak`；不移动、不删除任何归档。
-- 不读取 Vortex staging 目录；托盘菜单可退出或卸载（卸载保留数据）。
+- 左侧按**游戏**分组（Stellar Blade、Monster Hunter: World…）；没有游戏证据的归档进入「未识别游戏」，不会按文件名猜。
+- 一行 = 一个逻辑文件：封面、Mod 名、归档名、版本、大小、Collection 标签、校验结果、落盘状态、下载时间。
+- `(game, mod_id, file_id)` 是唯一键；同一个归档被多个 Collection 目录各放一份时，只显示一行，标签里列出所有来源，并显示「N 份副本」（悬停可看全部路径）。
+- 操作：**定位**（资源管理器选中主副本）、**打开**（Mod 文件页）、**删除**（只删索引/任务/标签，不删源文件）。
+- 搜索 250ms 防抖；可按「已落盘 / 等待落盘 / 缺失」筛选。
+
+**Collection 与任务**
+
+- Collection **不是目录归属**，只是来源标签：一个文件可以属于 0 个、1 个或多个 Collection，也可以散装。
+- 「下载任务」按**文件**展示：`待下发 → 已交给 IDM → 已落盘 / 失败`。同一个文件跨多个 Collection 只有一行，不会重复下载。
+- 扩展交给 IDM 后登记 `dispatched`；router 每 30 秒只检查这些指定文件，真正落盘后转 `completed`，超过 2 小时未落盘转 `failed`。全程没有文件系统 watcher，也不做全盘扫描。
+- 接管旧数据时，本地已有归档会补成 `completed` 任务，所以任务页覆盖整个库，而不只是升级后的新下载。
+
+**数据维护**
+
+- 打开面板会做一次精确路径校验；也可在资源库点「同步状态」。
+- 「导入下载目录」是增量接管：扫描 `downloadDir` + `collectionRoot`（深度 ≤4、上限 2000），已有路径会跳过。
+- 「补全信息」走 N 网公开 GraphQL（每批 20 个，禁止猜 gameId）；「从归档提取」只读解析已索引 zip/7z/rar 里的 `modinfo.ini` / README / 内嵌封面。
+- 所有缓存和 DB 都在 `router\data\`，不上传任何数据。
+
+**浏览记录 / Dropzone**
+
+- 浏览记录：Mod 页停留 5 秒或滚动到文件区后上报，10 分钟内同一 Mod 合并；已下载的不显示；面板和扩展弹窗都能关开关。
+- Dropzone：选一个 Collection，按标签取本地文件，在同一磁盘创建硬链接到 `X:\ModTrace_Dropzone\<Collection>`；跨盘不复制、不生成 `.lnk`，安全软件拦截时降级复制并明确提示。清理只删除登记过的临时入口，不动源文件。
 
 ### 扩展弹窗
 
@@ -303,6 +374,8 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 ---
 
 ## 配置
+
+### 桥接（`native-host/config.json`）
 
 配置文件是 `native-host/config.json`，从 `native-host/config.example.json` 复制而来，已被 `.gitignore` 忽略。
 
@@ -323,7 +396,30 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 
 > `start.ps1 -Restart` 只用于把旧版本换成新版本；同一版本不会强制重启。
 
-完整的配置项、环境变量和桥接接口见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 第 6 节。
+### ModTrace（`router/data/config.json` + 环境变量）
+
+面板里的“上报浏览记录 / 暂停监控”开关会写进 `router\data\config.json`（首次修改前文件可能不存在）；其余键可手动编辑，router 每次请求都会重新读取，无需重启：
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `browseTracking` | `true` | 是否接收扩展上报的浏览记录 |
+| `paused` | `false` | 暂停后台轮询（不影响下载，也不影响手动操作） |
+| `dropzoneTemplate` | `{drive}:\ModTrace_Dropzone` | 硬链接目标模板，`{drive}` 会替换成源文件所在盘符 |
+| `visitMergeWindowMs` | `600000` | 同一 Mod 浏览记录的合并窗口（10 分钟） |
+
+环境变量（启动 router 前设置，需重启生效）：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MODTRACE_PORT` | `38766` | 面板/API 端口；改动后扩展里的固定地址也要同步改 |
+| `MODTRACE_BRIDGE_URL` | `http://127.0.0.1:38765` | 只读调用的桥接地址 |
+| `MODTRACE_DATA_DIR` | `router\data` | 数据目录（测试/便携安装用） |
+| `MODTRACE_DB_PATH` | `<DATA_DIR>\modtrace.db` | 单独覆盖 SQLite 路径 |
+| `MODTRACE_DROPZONE_TEMPLATE` | `{drive}:\ModTrace_Dropzone` | 默认 Dropzone 模板（`config.json` 没写 `dropzoneTemplate` 时生效） |
+
+> router 只读调用桥接的 `/ping`、`/check`、`/idmHistory`，不会调用 `/download`。面板里的「打开」只是打开 Mod 文件页；真正的重下仍由扩展触发。
+
+完整的配置项、环境变量和接口见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 第 6 节；router 的模型、API 与迁移见 [docs/MODTRACE.md](docs/MODTRACE.md)。
 
 ---
 
@@ -343,6 +439,14 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 | 页面按钮点了没反应 | 扩展被禁用、广告拦截插件或页面脚本报错 | 确认扩展已启用；对 Nexus 暂停广告拦截；按 F12 看 Console |
 | 启动桥接报端口占用 | 38765 被其他进程占用 | 用 `Get-NetTCPConnection -LocalPort 38765 -State Listen` 查 `OwningProcess`，结束该进程后再启动（完整命令见“卸载 / 清理”） |
 | 合集列表读不到 | Nexus 合集接口字段变化或网络错误 | 运行 `node .\tools\print-collection.js <game> <slug>` 定位；见开发文档第 4.8 节 |
+| 扩展弹窗显示“本地助手未连接” | router 没启动，或端口不是 38766 | 启动 `.\router\start.ps1`；`Invoke-RestMethod http://127.0.0.1:38766/api/status` 检查；不影响下载 |
+| router 启动报 `EADDRINUSE` / 端口 38766 被占 | 已有 router 实例（托盘或后台任务） | 托盘“退出”，或 `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:38766/api/exit -Body '{}' -ContentType 'application/json'` 后再启动 |
+| router 启动报 `node:sqlite` / `DatabaseSync` 不存在 | Node 低于 22.5 | 升级 Node；只跑下载链路仍可用 18+ |
+| 面板资源库为空 / 数量比磁盘少 | 桥接没启动、下载目录配置不对，或只支持 zip/7z/rar | 先确认 `/api/status` 的 `bridge: true`；在面板点“导入下载目录”；检查 `downloadDir` / `collectionRoot` |
+| 面板部分文件显示“未识别游戏” | 文件名、IDM 记录、Collection 都没有游戏证据 | 正常行为，不会猜；导入对应 Collection 或补全元数据后会自动归位，也可手动处理 |
+| 同一文件显示“N 份副本” | 同一个归档被放在多个 Collection 目录 | 预期行为：只算一个文件、只下一次；副本和目录标签都保留 |
+| 升级后想回退索引 | 需要旧版数据库 | 退出 router → 删除 `modtrace.db`/`-wal`/`-shm` → 把 `modtrace.db.pre-v2.*.bak` 改名为 `modtrace.db` → 重启 |
+| 托盘菜单中文乱码 | PowerShell 5.1 读 UTF-8 脚本的已知问题 | 直接打开面板使用；或后续用编码修复/`pwsh` 启动 |
 
 ### 日志位置
 
@@ -353,7 +457,11 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 | 合集面板 → 日志 | 换链接、下发、落盘、限速、验证，最近 200 条 |
 | Nexus 页面 F12 Console | 搜 `[NexusDownloader]`，可看页面内解析失败详情 |
 | 扩展 Service Worker | `chrome://extensions` → 扩展卡片 →“检查视图” |
+| `router\data\modtrace.db` | router 的索引、任务、标签、浏览记录；面板状态栏/API 是它的运行视图 |
+| `router\data\meta\` | 已缓存的 Mod 简介图 |
 | `native-host\logs\host.log` | 仅在使用实验性 Native Host 时产生 |
+
+> router 没有单独的日志文件：`start.ps1` 会把 Node 进程隐藏启动。排查时可以先退出托盘，直接在仓库根目录运行 `node .\router\server.js` 看前台输出。
 
 ---
 
@@ -367,34 +475,61 @@ $conn = Get-NetTCPConnection -LocalPort 38765 -State Listen -ErrorAction Silentl
 if ($conn) { Stop-Process -Id $conn.OwningProcess -Force }
 ```
 
-3. 删除开机启动快捷方式：
+3. 停止并卸载 router（如果启动过）。先退出进程：
+
+```powershell
+# 等价于托盘“退出”
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:38766/api/exit -Body '{}' -ContentType 'application/json'
+
+# 移除托盘与启动项（保留 router\data\）
+powershell -ExecutionPolicy Bypass -File .\router\uninstall.ps1
+```
+
+如果 API 不通，也可以按端口结束：
+
+```powershell
+$conn = Get-NetTCPConnection -LocalPort 38766 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($conn) { Stop-Process -Id $conn.OwningProcess -Force }
+```
+
+4. 删除桥接的开机启动快捷方式：
    `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Nexus Downloader Bridge.lnk`
-4. 如果运行过 `configure-idm.ps1`，还原 IDM 设置：
+5. 如果运行过 `configure-idm.ps1`，还原 IDM 设置：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\restore-idm.ps1
 ```
 
-5. 如果注册过实验性 Native Host：
+6. 如果注册过实验性 Native Host：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\native-host\uninstall.ps1
 ```
 
-6. 按需删除数据：`downloads\`（已下载文件）、`bridge\bridge.log`、`native-host\logs\`、`native-host\config.json`、`tools\idm-settings-backup.json`。
+7. 按需删除数据：`downloads\`（已下载文件）、`bridge\bridge.log`、`native-host\logs\`、`native-host\config.json`、`tools\idm-settings-backup.json`、`router\data\`（索引、任务、标签、简介图缓存和迁移备份；**不包含**源归档）、各磁盘上的 `X:\ModTrace_Dropzone\`（先在面板点“清理临时目录”）。
+
+> 删除 `router\data\` 只会丢失资源库记录，不会删除任何下载文件；下次启动会重新接管现有归档。
 
 ---
 
 ## 项目结构
 
 ```
-extension/        Chrome/Edge MV3 扩展（页面拦截、合集面板、弹窗）
-bridge/           本地 Node 桥接（HTTP API、调用 IDM）
-router/           本地 Mod 资源管理器（可选，127.0.0.1:38766，SQLite + 网页面板）
+extension/        Chrome/Edge MV3 扩展（页面拦截、直链解析、合集面板、弹窗、ModTrace 上报）
+  lib/            纯函数：file-link / collection-utils / queue-pacing / challenge-utils / nexus-utils / modtrace
+bridge/           本地 Node 桥接（HTTP API、调用 IDM、读 IDM 历史）
+router/           本地 Mod 资源管理器 ModTrace（可选，127.0.0.1:38766）
+  server.js       HTTP API + 静态面板 + 有界轮询 + 本地归档接管
+  db.js           SQLite schema v2（游戏键、文件任务、标签、副本）与迁移
+  lib/            core（纯函数）/ links / bridge-client / zip-read
+  services/       indexer / file-tasks / collections / extension-sync / metadata / archive-meta / visits / dropzone
+  ui/             游戏优先的网页面板（无构建、无外部资源）
+  start.ps1 / tray.ps1 / uninstall.ps1
+  data/           本地 DB、简介图、配置、迁移备份（gitignore）
 native-host/      实验性 Native Messaging 宿主，主流程不用
-tools/            IDM 配置、桥接测试、纯函数与模型单测、合集列表打印
-downloads/        默认下载目录
-docs/             开发文档
+tools/            IDM 配置、桥接测试、纯函数/模型单测、合集列表打印
+downloads/        默认下载目录（可配置到其他盘）
+docs/             DEVELOPMENT.md / COLLECTIONS.md / MODTRACE.md
 ```
 
 ## 开发文档
@@ -403,7 +538,20 @@ docs/             开发文档
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：架构、数据流、消息/桥接契约、Nexus 页面与接口细节、测试矩阵、发布清单。
 - [docs/COLLECTIONS.md](docs/COLLECTIONS.md)：合集批量下载的需求、GraphQL 设计、去重策略、限速与风险记录。
-- [docs/MODTRACE.md](docs/MODTRACE.md)：ModTrace 本地 Mod 资源管理器（游戏键模型、文件任务、Collection 标签、API 与迁移）。
+- [docs/MODTRACE.md](docs/MODTRACE.md)：ModTrace 本地 Mod 资源管理器（游戏键模型、文件任务、Collection 标签、多副本、API 与升级接管）。
+- [docs/MODTRACE-CLEANUP-PLAN.md](docs/MODTRACE-CLEANUP-PLAN.md)：本轮整理的历史方案与已执行/未执行项。
+
+本地测试（都可在仓库根目录运行）：
+
+```powershell
+node tools\test-nexus-utils.js
+node tools\test-collection-utils.js
+node tools\test-queue-pacing.js
+node tools\test-challenge-utils.js
+node tools\test-idm-history.js
+node tools\test-modtrace.js
+node tools\test-router-model.js   # 临时 DB，不碰真实索引
+```
 
 ## 使用边界
 
@@ -412,7 +560,12 @@ docs/             开发文档
 - 不自动解压，也不按 mod 自动建子目录。
 - **不会重复下载同名文件**：目标目录已有同名文件时直接跳过，不生成 `(2)`、`(3)`。
   只有你在重复项对话框里选“覆盖下载”，或在该行点“重下”并确认后，才会删除同名旧文件再重新下载。
-- 桥接无鉴权，只监听 `127.0.0.1`，不要暴露到局域网或公网。
+- 桥接和 router 都无鉴权，只监听 `127.0.0.1`，不要暴露到局域网或公网。
+- ModTrace **只管理索引与应用状态**：不移动、不改名、不删除源归档，不读取 Vortex staging 目录，不做全盘扫描或文件系统 watcher，不上传任何数据。
+- ModTrace 只处理 `zip / 7z / rar`；没有游戏证据的归档会留在「未识别游戏」，**不按文件名猜游戏**。
+- `router` 不触发下载，也不实现下载加速；面板的「打开」只打开 Mod 文件页，真正的重下仍由扩展完成。
+- 下载仍然按合集目录落盘（`collectionRoot\<合集名 [slug]>\`，扩展行为）；router 里的 Collection 只是来源标签，不是新的目录结构要求。
+- 免费版只包含索引、去重提示、Collection 完整性检查、浏览记录和 Dropzone；自动归档规则、版本对比提醒、导出 CSV/JSON 尚未实现。
 
 ---
 

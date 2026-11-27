@@ -40,6 +40,12 @@ Chrome/Edge (MV3)
         │ spawn IDMan.exe /n /d ... /p ... [/f ...]
         ▼
   downloads/  或  collectionRoot/<合集名 [slug]>/
+        ▲
+        │ 只读（不参与下载转发）
+  router/server.js (127.0.0.1:38766, 可选)
+    ├─ 扫描 downloadDir / collectionRoot，建索引/任务/标签
+    ├─ 只读调用 bridge /ping /check /idmHistory
+    └─ 接收扩展静默上报（登记 pending、浏览记录、合集元数据）
 ```
 
 组件职责：
@@ -56,6 +62,8 @@ Chrome/Edge (MV3)
 | `extension/background.js` | 消息路由、GraphQL、合集去重、台账、桥接调用 | MV3 service worker，可休眠 |
 | `bridge/server.js` | 常驻 Node 进程，校验并启动 IDM | 独立进程，开机启动可选 |
 | `bridge/idm-history.js` | 读 IDM 历史（注册表 / 日志 / URL 历史） | 被桥接按需调用，60s 缓存 |
+| `router/` | 可选本地资源管理器：索引、文件副本、文件任务、Collection 标签、浏览记录、Dropzone | 独立 Node 进程 38766，不参与下载执行 |
+| `extension/lib/modtrace.js` | content 侧封装：去重查询、浏览上报、任务/合集同步 | 与 content 一起加载 |
 | `native-host/` | 实验性 Native Messaging 实现 | 不参与当前主链路 |
 
 ---
