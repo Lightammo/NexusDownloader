@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ModTrace · 本地面板</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark">MT</span><div><strong>ModTrace</strong><small>本地资源管理与去重 · v1.0.0</small></div></div>
+    <div class="status" id="status">正在连接本地助手…</div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="index">文件索引</button>
+    <button class="tab" data-tab="tasks">下载任务</button>
+    <button class="tab" data-tab="visits">看过但没下</button>
+    <button class="tab" data-tab="collections">Collection 检查</button>
+    <button class="tab" data-tab="dropzone">Dropzone</button>
+    <button class="tab" data-tab="settings">设置</button>
+  </nav>
+
+  <main>
+    <section class="panel active" id="panel-index">
+      <div class="toolbar index-toolbar">
+        <label class="check"><input id="index-all" type="checkbox"> 全选</label>
+        <button id="index-none" class="ghost">全不选</button>
+        <button id="index-invert" class="ghost">反选</button>
+        <button id="index-missing" class="ghost">仅缺失</button>
+        <span class="spacer"></span>
+        <button id="refresh-index">同步状态</button>
+        <button id="import-local" class="ghost">导入下载目录</button>
+        <button id="enrich-meta" class="ghost">补全 Mod 信息</button>
+        <button id="extract-meta" class="ghost">从归档提取</button>
+        <button id="sync-idm" class="ghost">同步 IDM 记录</button>
+      </div>
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="按 Mod 名 / 文件名 / 游戏过滤…">
+        <select id="collection-filter"><option value="">全部 Collection（聚合视图）</option></select>
+      </div>
+      <p class="hint">同一归档只显示一行；推测 fileId 与官方 fileId 会合并为别名。打开面板时只做精确路径校验，不做全盘扫描。</p>
+      <div class="table-wrap"><table class="index-table">
+        <thead><tr><th class="col-check"></th><th>预览</th><th>归档 / 来源 Mod</th><th>游戏 / 作者</th><th>大小</th><th>版本</th><th>校验</th><th>状态</th><th>下载时间</th><th>操作</th></tr></thead>
+        <tbody id="index-rows"><tr><td colspan="10" class="empty">加载中…</td></tr></tbody>
+      </table></div>
+      <div class="list-footer">
+        <div class="bar"><i id="index-bar"></i></div>
+        <div id="index-progress" class="progress-text">加载中…</div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-tasks">
+      <div class="toolbar">
+        <button id="refresh-tasks">刷新任务</button>
+        <span class="hint">任务来自扩展：单个 Mod 与整个 Collection 会分开显示。</span>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>类型</th><th>标题</th><th>游戏</th><th>状态</th><th>进度</th><th>创建时间</th><th>详情</th></tr></thead>
+        <tbody id="task-rows"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+      </table></div>
+    </section>
+
+    <section class="panel" id="panel-visits">
+      <div class="toolbar">
+        <label>时间范围 <input id="visit-from" type="datetime-local"></label>
+        <span>至</span>
+        <input id="visit-to" type="datetime-local">
+        <button id="refresh-visits">刷新</button>
+        <button id="clear-visits" class="danger">按范围清除</button>
+      </div>
+      <p class="hint">同一 Mod 的短时浏览会合并，只更新最近时间与次数。已下载过的 Mod 不会出现在该列表。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Mod</th><th>游戏</th><th>作者</th><th>版本快照</th><th>次数</th><th>最近浏览</th></tr></thead>
+        <tbody id="visit-rows"><tr><td colspan="6" class="empty">加载中…</td></tr></tbody>
+      </table></div>
+    </section>
+
+    <section class="panel" id="panel-collections">
+      <div class="toolbar">
+        <input id="collection-url" type="url" placeholder="粘贴 Collection 链接，例如 https://www.nexusmods.com/games/stellarblade/collections/ftoobp/revisions/23">
+        <button id="import-collection-url">按链接导入并补全</button>
+      </div>
+      <div class="toolbar">
+        <select id="collection-check-select"><option value="">请先导入 Collection</option></select>
+        <button id="run-check">检查完整性</button>
+      </div>
+      <details>
+        <summary>导入 Collection manifest（JSON）</summary>
+        <textarea id="manifest-input" rows="7" placeholder='{"id":"my-collection","name":"我的合集","items":[{"modId":"123","fileId":"456","filename":"mod.zip","version":"1.0"}]}'></textarea>
+        <button id="import-manifest">导入</button>
+      </details>
+      <div id="integrity-result" class="result"></div>
+    </section>
+
+    <section class="panel" id="panel-dropzone">
+      <div class="toolbar">
+        <select id="dropzone-collection"><option value="">选择 Collection</option></select>
+        <button id="prepare-dropzone">准备硬链接</button>
+        <button id="clean-dropzone" class="danger">清理临时目录</button>
+      </div>
+      <p class="hint warn">只会创建归档文件的硬链接；跨盘文件不复制，需手动处理。目标目录与源文件同盘：<code>X:\ModTrace_Dropzone\{Collection名称}</code>。不使用 .lnk 快捷方式。</p>
+      <p class="hint">拖入后请在 Vortex 中确认安装顺序（文件名带 01_、02_ 前缀）。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>文件名</th><th>来源路径</th><th>Collection</th><th>目标</th><th>方式</th><th>状态 / 提示</th></tr></thead>
+        <tbody id="dropzone-rows"><tr><td colspan="6" class="empty">尚未准备</td></tr></tbody>
+      </table></div>
+    </section>
+
+    <section class="panel" id="panel-settings">
+      <h3>本地助手</h3>
+      <label class="switch"><input type="checkbox" id="toggle-browse"> 上报浏览记录（扩展 popup 也可关闭）</label>
+      <label class="switch"><input type="checkbox" id="toggle-pause"> 暂停监控（只暂停后台轮询，不影响下载）</label>
+      <h3>付费版占位</h3>
+      <div class="paid-grid">
+        <div class="paid"><strong>自动归档规则</strong><p>按游戏 / Mod / 版本自动整理归档。</p><span>即将推出</span></div>
+        <div class="paid"><strong>版本对比提醒</strong><p>新版本发布时提示本地已有旧版。</p><span>即将推出</span></div>
+        <div class="paid"><strong>导出索引</strong><p>CSV / JSON 导出本地文件索引。</p><span>即将推出</span></div>
+      </div>
+      <p class="hint">免费版：文件索引、基础去重提示、Collection 完整性检查。当前未实现支付。</p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/ui/app.js"></script>
+</body>
+</html>

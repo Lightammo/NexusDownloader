@@ -62,6 +62,7 @@
     status: new Map(),
     renderLimit: PAGE_SIZE,
     jobId: '',
+    taskId: '',
     dir: '',
     runTotal: 0,
     runDone: 0,
@@ -628,6 +629,70 @@
     );
   }
 
+  /** Push the browser's normalized revision to ModTrace. Never blocks the UI. */
+  function syncMetaToRouter() {
+    const MT = globalThis.ModTrace;
+    if (!MT || !MT.syncCollection || !state.meta || !state.items.length) return Promise.resolve();
+    return MT.syncCollection({
+      collection: {
+        id: state.meta.id,
+        slug: state.meta.slug,
+        name: state.meta.name,
+        gameId: state.meta.gameId,
+        gameDomain: state.meta.gameDomain,
+        revision: state.meta.revision,
+        revisionId: state.meta.revisionId,
+        modCount: state.meta.modCount,
+        totalSize: state.meta.totalSize,
+        pageUrl: location.href
+      },
+      items: state.items.map((item) => ({
+        modId: item.modId,
+        fileId: item.fileId,
+        modName: item.modName,
+        author: item.author,
+        uri: item.uri,
+        fileName: item.fileName,
+        version: item.version,
+        sizeBytes: item.sizeBytes,
+        pageUrl: item.pageUrl
+      }))
+    }).catch(() => {});
+  }
+
+  /** One router task per collection run or per explicit single-file re-download. */
+  function syncTaskToRouter(kind, keys, status, done) {
+    const MT = globalThis.ModTrace;
+    if (!MT || !MT.syncTask) return Promise.resolve();
+    const items = kind === 'collection'
+      ? keys.map((key) => state.byKey.get(key)).filter(Boolean).map((item) => ({
+        modId: item.modId, fileId: item.fileId, modName: item.modName,
+        version: item.version, sizeBytes: item.sizeBytes, uri: item.uri
+      }))
+      : [];
+    const first = kind === 'mod' && keys.length ? state.byKey.get(keys[0]) : null;
+    const payload = {
+      id: state.taskId || undefined,
+      kind,
+      status: status || 'queued',
+      collectionId: state.meta ? state.meta.slug : '',
+      collectionName: state.meta ? state.meta.name : '',
+      gameDomain: state.meta ? state.meta.gameDomain : '',
+      total: kind === 'collection' ? keys.length : 1,
+      done: Number(done) || 0,
+      item: first ? {
+        modId: first.modId, fileId: first.fileId, modName: first.modName,
+        version: first.version, sizeBytes: first.sizeBytes, pageUrl: first.pageUrl
+      } : undefined,
+      items,
+      payload: { source: 'extension:collection', pageUrl: location.href }
+    };
+    return MT.syncTask(payload).then((res) => {
+      if (res && res.ok && res.task && res.task.id) state.taskId = res.task.id;
+      return res;
+    }).catch(() => {});
+  }
+
   function pacingOptions() {
     return {
       gapSeconds: Number(state.settings.collectionPauseSeconds) || 0,
@@ -716,6 +781,9 @@
       render();
       log('已读取合集：' + state.meta.name + '（' + state.items.length + ' 个 mod）');
 
+      // ModTrace is a passive listener here: the panel behaves exactly as
+      // before even when the local router is offline.
+      syncMetaToRouter();
       runPreflight();
     } catch (err) {
       const reason = (err && err.message) || String(err);
@@ -1298,6 +1366,8 @@
     }
 
     const subdir = currentSubdir();
+    state.taskId = '';
+    syncTaskToRouter('collection', plan, 'queued', 0);
     state.running = true;
     state.abort = false;
     state.paused = false;
@@ -1378,7 +1448,10 @@
       const gapMs = P.computeGapMs(pacingOptions());
       log('等待 ' + Math.round(gapMs / 1000) + ' 秒后下发下一个（间隔）…');
       await waitSleep(gapMs);
-      if (outcome === 'ok') state.runDone += 1;
+      if (outcome === 'ok') {
+        state.runDone += 1;
+        syncTaskToRouter('collection', plan, 'running', state.runDone);
+      }
     }
 
     const aborted = state.abort;
@@ -1410,6 +1483,7 @@
       );
       log('队列结束：已落盘 ' + done + '，待落盘 ' + pendingDisk + '，失败 ' + failed + '。', failed ? 'bad' : 'good');
     }
+    syncTaskToRouter('collection', plan, aborted ? 'queued' : 'done', done);
   }
 
   function estimateDuration(keys) {
@@ -1487,6 +1561,8 @@
       return;
     }
 
+    state.taskId = '';
+    syncTaskToRouter('mod', [key], 'queued', 0);
     state.running = true;
     state.abort = false;
     state.paused = false;
@@ -1498,6 +1574,7 @@
       if (outcome === 'ok') {
         st.duplicate = '';
         log('已覆盖重下：' + name, 'good');
+        syncTaskToRouter('mod', [key], 'done', 1);
       }
       await saveJob();
     } finally {

@@ -31,6 +31,10 @@
         <span class="label">IDM</span>
         <b id="idmState" class="value">—</b>
       </div>
+      <div class="status-item">
+        <span class="label">本地助手</span>
+        <b id="modtraceState" class="value">检测中…</b>
+      </div>
     </div>
     <div class="path-row">
       <span class="label">下载到</span>
@@ -80,6 +84,16 @@
         </span>
         <span class="switch-control">
           <input id="autoIntercept" type="checkbox" checked>
+          <i aria-hidden="true"></i>
+        </span>
+      </label>
+      <label class="switch">
+        <span class="switch-copy">
+          <span class="switch-title">上报浏览记录</span>
+          <span class="switch-desc">Mod 页停留数秒后记录到 ModTrace 本地面板</span>
+        </span>
+        <span class="switch-control">
+          <input id="browseTracking" type="checkbox" checked>
           <i aria-hidden="true"></i>
         </span>
       </label>

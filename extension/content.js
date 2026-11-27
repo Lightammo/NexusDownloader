@@ -33,7 +33,8 @@
     enabled: true,
     autoIntercept: true,
     devAllDownloads: false,
-    clickDownload: true
+    clickDownload: true,
+    browseTracking: true
   };
 
   let settings = Object.assign({}, DEFAULTS);
@@ -878,8 +879,21 @@
       }
     }
 
+    // ModTrace: ask the local assistant about this file BEFORE handing it to
+    // IDM. The query runs in parallel with link resolution and is silent when
+    // the router is offline (default UX is unchanged).
+    const MT = globalThis.ModTrace;
+    const snapshot = MT ? MT.modSnapshot() : null;
+    const modId = U.modIdFromPath(location.pathname);
+    const duplicatePromise = MT && fileId
+      ? MT.checkDuplicate({ modId, fileId, game: gameDomain, version: snapshot && snapshot.version })
+      : Promise.resolve(null);
+
     try {
-      const result = await resolveDownloadUrl(matchingPayload, fileId, gameId, gameDomain, href);
+      const [result, duplicate] = await Promise.all([
+        resolveDownloadUrl(matchingPayload, fileId, gameId, gameDomain, href),
+        duplicatePromise
+      ]);
 
       if (!result.url) {
         reportEvent(false, '一键下载解析失败: ' + (result.error || 'Nexus 没有返回下载链接'));
@@ -909,13 +923,38 @@
         fileId,
         gameId: result.gameId || gameId,
         gameDomain,
+        modId,
+        version: snapshot && snapshot.version,
         referrer: location.href
       });
 
       if (response && response.ok) {
+        if (MT && MT.syncTask) {
+          MT.syncTask({
+            kind: 'mod',
+            status: 'done',
+            total: 1,
+            done: 1,
+            gameDomain,
+            item: {
+              modId,
+              fileId,
+              modName: snapshot && snapshot.name,
+              author: snapshot && snapshot.author,
+              version: snapshot && snapshot.version,
+              filename: filename || response.filename || '',
+              pageUrl: location.href
+            },
+            payload: { source: 'extension:mod-page', url: location.href }
+          }).catch(() => {});
+        }
+        const localHint = duplicate && duplicate.ok && duplicate.exists
+          ? '本地已有' + (duplicate.stale ? '旧版本' : '') + ' · '
+          : '';
         show({
           ok: true,
           text:
+            localHint +
             '已交给 IDM：' +
             (filename || response.filename || '下载') +
             (usedPrimaryFile ? '（主文件）' : ''),
@@ -1047,12 +1086,37 @@
   }
 
   // -------------------------------------------------------------------------
+  // ModTrace browsing record (one report per mod page, never blocks downloads)
+  // -------------------------------------------------------------------------
+
+  function initBrowseTracking() {
+    const MT = globalThis.ModTrace;
+    if (!MT || !/\/mods\/\d+\/?$/.test(location.pathname)) return;
+    let sent = false;
+    const sendOnce = () => {
+      if (sent || !settings.enabled || settings.browseTracking === false) return;
+      sent = true;
+      MT.reportVisit(MT.modSnapshot()).catch(() => {});
+    };
+    setTimeout(sendOnce, 5000);
+    const onScroll = () => {
+      const area = document.querySelector('mod-file-download, [file-id], .file-list, #filelist');
+      if (area && area.getBoundingClientRect().top < window.innerHeight * 0.8) {
+        window.removeEventListener('scroll', onScroll, { passive: true });
+        sendOnce();
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
+
+  // -------------------------------------------------------------------------
   // lifecycle
   // -------------------------------------------------------------------------
 
   function start() {
     window.addEventListener('click', handleDownloadClick, true);
     window.addEventListener('auxclick', handleDownloadClick, true);
+    initBrowseTracking();
 
     try {
       chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

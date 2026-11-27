@@ -14,7 +14,8 @@
     "https://api-router.nexusmods.com/*",
     "https://api.nexusmods.com/*",
     "https://*.nexus-cdn.com/*",
-    "http://127.0.0.1:38765/*"
+    "http://127.0.0.1:38765/*",
+    "http://127.0.0.1:38766/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -44,6 +45,7 @@
         "lib/queue-pacing.js",
         "lib/challenge-utils.js",
         "lib/file-link.js",
+        "lib/modtrace.js",
         "content.js",
         "collection.js"
       ],

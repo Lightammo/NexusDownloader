@@ -141,13 +141,14 @@ async function refreshStatus() {
     results = await Promise.all([
       send({ type: 'nd:ping' }),
       send({ type: 'nd:getSettings' }),
-      send({ type: 'nd:getEvents' })
+      send({ type: 'nd:getEvents' }),
+      send({ type: 'nd:modtraceStatus' })
     ]);
   } finally {
     setSettingsLoading(false);
   }
 
-  const [ping, settings, events] = results;
+  const [ping, settings, events, modtrace] = results;
 
   if (settings && settings.ok) {
     const s = settings.settings;
@@ -155,7 +156,12 @@ async function refreshStatus() {
     $('clickDownload').checked = s.clickDownload !== false;
     $('autoIntercept').checked = !!s.autoIntercept;
     $('devAllDownloads').checked = !!s.devAllDownloads;
+    $('browseTracking').checked = s.browseTracking !== false;
   }
+
+  // ModTrace router is optional: only the popup surfaces its offline state.
+  $('modtraceState').textContent = modtrace && modtrace.ok ? '已连接' : '本地助手未连接';
+  $('modtraceState').className = 'value ' + (modtrace && modtrace.ok ? 'ok' : 'bad');
 
   if (ping && ping.ok) {
     setStatusState(ping.idmExists ? 'ok' : 'warn', ping.idmExists ? '已连接' : 'IDM 未找到');
@@ -314,6 +320,10 @@ function bind() {
   $('clickDownload').addEventListener('change', (e) => saveToggle({ clickDownload: e.target.checked }));
   $('autoIntercept').addEventListener('change', (e) => saveToggle({ autoIntercept: e.target.checked }));
   $('devAllDownloads').addEventListener('change', (e) => saveToggle({ devAllDownloads: e.target.checked }));
+  $('browseTracking').addEventListener('change', (e) => {
+    saveToggle({ browseTracking: e.target.checked });
+    send({ type: 'nd:modtraceSettings', patch: { browseTracking: e.target.checked } });
+  });
 
   $('sendBtn').addEventListener('click', manualSend);
   $('manualName').addEventListener('keydown', (e) => {

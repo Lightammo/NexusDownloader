@@ -17,6 +17,8 @@
 importScripts('lib/collection-utils.js', 'lib/challenge-utils.js');
 
 const BRIDGE_URL = 'http://127.0.0.1:38765';
+// ModTrace router (local only). Offline is never an error for the user.
+const ROUTER_URL = 'http://127.0.0.1:38766';
 const MAX_EVENTS = 20;
 const DEDUPE_MS = 5000;
 const MAX_LEDGER_ENTRIES = 5000;
@@ -27,7 +29,8 @@ const DEFAULTS = {
   enabled: true,
   autoIntercept: true,
   devAllDownloads: false,
-  clickDownload: true
+  clickDownload: true,
+  browseTracking: true
 };
 
 const GRAPHQL_URL = 'https://api-router.nexusmods.com/graphql';
@@ -57,6 +60,28 @@ async function addEvent(event) {
   const events = Array.isArray(data.events) ? data.events : [];
   events.unshift(Object.assign({ at: Date.now() }, event));
   await chrome.storage.local.set({ events: events.slice(0, MAX_EVENTS) });
+}
+
+/** ModTrace router calls fail silently: the existing download flow never waits
+ *  for the router and never reports its absence outside the popup. */
+async function callRouter(pathname, body, timeoutMs) {
+  const options = {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {},
+    signal: AbortSignal.timeout(Number(timeoutMs) || 1500)
+  };
+  if (body !== undefined) {
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+  try {
+    const response = await fetch(ROUTER_URL + pathname, options);
+    const data = await response.json();
+    if (!response.ok && data && !data.error) data.error = 'HTTP ' + response.status;
+    return { ok: !!(data && data.ok), data: data || {}, offline: false };
+  } catch (_) {
+    return { ok: false, data: {}, offline: true };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -702,6 +727,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               : '发送失败: ' + ((response && response.error) || '未知错误'),
             source: 'page-click'
           });
+          // Fire-and-forget: let the router index this file once it lands.
+          // A missing router must never delay or alter the IDM hand-off.
+          if (ok && fileId) {
+            const settings = await getSettings();
+            if (settings.browseTracking !== false) {
+              callRouter('/api/index/note-dispatched', {
+                modId: String(message.modId || ''),
+                fileId,
+                filename: (response && response.filename) || filename,
+                game: String(message.gameDomain || ''),
+                modPage: String(message.referrer || ''),
+                version: String(message.version || ''),
+                url: String(message.url || '')
+              }, 800).catch(() => {});
+            }
+          }
           sendResponse(response);
         })
         .catch((err) => sendResponse({ ok: false, error: err.message }));
@@ -833,6 +874,79 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     case 'nd:checkTabClose':
       closeCheckTab(message.tabId).then(sendResponse);
+      return true;
+
+    // -----------------------------------------------------------------------
+    // ModTrace local assistant: silent degradation when router is offline
+    // -----------------------------------------------------------------------
+
+    case 'nd:modtraceCheck':
+      callRouter('/api/check-duplicate', {
+        modId: String(message.modId || ''),
+        fileId: String(message.fileId || ''),
+        filename: String(message.filename || ''),
+        game: String(message.game || ''),
+        version: String(message.version || '')
+      }, 800).then((res) => sendResponse(Object.assign({ ok: !!res.ok, offline: res.offline }, res.data)))
+        .catch(() => sendResponse({ ok: false, offline: true }));
+      return true;
+
+    case 'nd:modtraceVisit':
+      getSettings().then(async (settings) => {
+        if (settings.browseTracking === false) return sendResponse({ ok: true, ignored: true });
+        const res = await callRouter('/api/visits', {
+          modId: String(message.modId || ''),
+          name: String(message.name || ''),
+          game: String(message.game || ''),
+          author: String(message.author || ''),
+          version: String(message.version || ''),
+          url: String(message.url || ''),
+          visitAt: Number(message.visitAt) || Date.now()
+        }, 800);
+        // No event log, no toast: an offline router is invisible on the page.
+        sendResponse(Object.assign({ ok: !!res.ok, offline: res.offline }, res.data));
+      }).catch(() => sendResponse({ ok: false, offline: true }));
+      return true;
+
+    case 'nd:modtraceCollectionSync':
+      callRouter('/api/meta/sync', {
+        collection: message.collection || {},
+        items: Array.isArray(message.items) ? message.items : []
+      }, 1500).then((res) => sendResponse(Object.assign({ ok: !!res.ok, offline: res.offline }, res.data)))
+        .catch(() => sendResponse({ ok: false, offline: true }));
+      return true;
+
+    case 'nd:modtraceTask':
+      callRouter('/api/tasks', {
+        id: String(message.id || ''),
+        kind: message.kind === 'collection' ? 'collection' : 'mod',
+        status: String(message.status || ''),
+        collection: message.collection || undefined,
+        collectionId: String(message.collectionId || ''),
+        collectionName: String(message.collectionName || ''),
+        gameDomain: String(message.gameDomain || ''),
+        item: message.item || undefined,
+        items: Array.isArray(message.items) ? message.items : undefined,
+        total: Number(message.total) || 0,
+        done: Number(message.done) || 0,
+        payload: message.payload || {}
+      }, 1200).then((res) => sendResponse(Object.assign({ ok: !!res.ok, offline: res.offline }, res.data)))
+        .catch(() => sendResponse({ ok: false, offline: true }));
+      return true;
+
+    case 'nd:modtraceStatus':
+      callRouter('/api/status', undefined, 1200)
+        .then((res) => sendResponse({ ok: !!res.ok, offline: res.offline, status: res.data }))
+        .catch(() => sendResponse({ ok: false, offline: true }));
+      return true;
+
+    case 'nd:modtraceSettings':
+      saveSettings(message.patch || {}).then(async (settings) => {
+        await callRouter('/api/settings', {
+          browseTracking: settings.browseTracking !== false
+        }, 800);
+        sendResponse({ ok: true, settings });
+      }).catch(() => sendResponse({ ok: false, offline: true }));
       return true;
 
     default:

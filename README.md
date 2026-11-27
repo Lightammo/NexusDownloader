@@ -372,6 +372,7 @@ docs/             开发文档
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：架构、数据流、消息/桥接契约、Nexus 页面与接口细节、测试矩阵、发布清单。
 - [docs/COLLECTIONS.md](docs/COLLECTIONS.md)：合集批量下载的需求、GraphQL 设计、去重策略、限速与风险记录。
+- [docs/MODTRACE.md](docs/MODTRACE.md)：ModTrace 1.0.0 本地 router（文件索引、浏览记录、Collection 检查、硬链接 Dropzone）；现有桥接与去重逻辑只读调用。
 
 ## 使用边界
 
