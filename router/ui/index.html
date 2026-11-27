@@ -32,42 +32,94 @@
       <div class="library">
         <aside class="games" id="games" aria-label="按游戏浏览"></aside>
         <div class="library-main">
-          <div class="toolbar">
-            <input id="search" type="search" placeholder="搜索 Mod 名 / 文件名 / Mod ID…">
-            <select id="status-filter" aria-label="状态筛选">
-              <option value="">全部状态</option>
-              <option value="present">已落盘</option>
-              <option value="pending">等待落盘</option>
-              <option value="missing">缺失</option>
-            </select>
-            <span class="spacer"></span>
-            <button id="refresh-index">同步状态</button>
-            <button id="import-local" class="ghost">导入下载目录</button>
-            <button id="enrich-meta" class="ghost">补全信息</button>
-            <button id="extract-meta" class="ghost">从归档提取</button>
-            <button id="sync-idm" class="ghost">同步 IDM</button>
-          </div>
-          <div class="library-head">
-            <div>
+          <div class="lib-head">
+            <div class="lib-title">
               <h2 id="library-title">全部游戏</h2>
               <p class="hint" id="library-sub">正在读取本地索引…</p>
             </div>
+            <div class="lib-actions">
+              <button id="refresh-index" class="primary">同步状态</button>
+              <div class="menu-wrap">
+                <button id="more-actions" class="icon-btn more" title="更多操作" aria-haspopup="menu" aria-expanded="false">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+                </button>
+                <div class="menu" id="more-menu" role="menu" hidden>
+                  <button role="menuitem" id="import-local">导入下载目录</button>
+                  <button role="menuitem" id="enrich-meta">从 N 网补全信息</button>
+                  <button role="menuitem" id="extract-meta">从归档提取信息</button>
+                  <button role="menuitem" id="sync-idm">同步 IDM 记录</button>
+                  <hr>
+                  <button role="menuitem" id="idm-backfill">用 IDM 记录回填编号</button>
+                  <button role="menuitem" id="identify-loose">识别散装条目</button>
+                  <button role="menuitem" id="check-size">与 N 网核对文件大小</button>
+                </div>
+              </div>
+            </div>
           </div>
+
+          <div class="stats" id="stats">
+            <div class="stat">
+              <span class="stat-label">文件</span>
+              <strong id="stat-total">—</strong>
+              <span class="stat-sub" id="stat-total-sub">当前筛选</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">已落盘</span>
+              <strong id="stat-present">—</strong>
+              <span class="stat-sub" id="stat-present-sub">磁盘可定位</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">待处理</span>
+              <strong id="stat-pending">—</strong>
+              <span class="stat-sub" id="stat-pending-sub">等待落盘 / 缺失</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">占用空间</span>
+              <strong id="stat-size">—</strong>
+              <span class="stat-sub">归档合计</span>
+            </div>
+          </div>
+
+          <div class="toolbar index-toolbar">
+            <div class="search-box">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/></svg>
+              <input id="search" type="search" placeholder="搜索 Mod 名、文件名或 Mod ID" autocomplete="off">
+              <kbd>/</kbd>
+            </div>
+            <div class="chips" id="status-chips" role="tablist" aria-label="按状态筛选">
+              <button class="chip active" data-status="" role="tab">全部<b>0</b></button>
+              <button class="chip" data-status="present" role="tab">已落盘<b>0</b></button>
+              <button class="chip" data-status="pending" role="tab">等待落盘<b>0</b></button>
+              <button class="chip" data-status="missing" role="tab">缺失<b>0</b></button>
+            </div>
+            <label class="sort">合集
+              <select id="collection-filter" aria-label="按来源合集筛选">
+                <option value="">全部来源</option>
+              </select>
+            </label>
+            <label class="sort">排序
+              <select id="sort">
+                <option value="recent">最近入库</option>
+                <option value="name">名称</option>
+                <option value="size">体积</option>
+              </select>
+            </label>
+          </div>
+
           <div class="table-wrap">
             <table class="index-table">
               <thead>
                 <tr>
-                  <th>预览</th>
-                  <th>Mod / 归档</th>
-                  <th>版本</th>
-                  <th>大小</th>
-                  <th>Collection</th>
-                  <th>状态</th>
-                  <th>下载时间</th>
-                  <th>操作</th>
+                  <th class="col-thumb" aria-label="封面"></th>
+                  <th class="col-main">Mod</th>
+                  <th class="col-version">版本</th>
+                  <th class="col-size">大小</th>
+                  <th class="col-source">来源</th>
+                  <th class="col-status">状态</th>
+                  <th class="col-actions" aria-label="操作"></th>
                 </tr>
               </thead>
-              <tbody id="index-rows"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
+              <tbody id="index-rows"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
             </table>
           </div>
           <div class="list-footer">
@@ -138,12 +190,18 @@
       <div class="toolbar">
         <select id="dropzone-collection"><option value="">选择 Collection</option></select>
         <button id="prepare-dropzone">准备硬链接</button>
+        <button id="open-dropzone" class="ghost" disabled>打开目录</button>
         <button id="clean-dropzone" class="danger">清理临时目录</button>
       </div>
-      <p class="hint warn">只创建归档文件的硬链接；跨盘文件不复制，需手动处理。目标目录与源文件同盘：<code>X:\ModTrace_Dropzone\{Collection名称}</code>。不使用 .lnk 快捷方式。</p>
+      <div class="dz-progress" id="dz-progress" hidden>
+        <div class="bar"><i id="dz-bar"></i></div>
+        <div class="progress-text" id="dz-progress-text"></div>
+      </div>
+      <p class="hint warn">只创建归档文件的硬链接（同盘不额外占用空间）；跨盘文件不复制，需手动处理。目标目录与源文件同盘：<code>X:\ModTrace_Dropzone\{Collection名称}</code>。不使用 .lnk 快捷方式。</p>
       <p class="hint">拖入后请在 Vortex 中确认安装顺序（文件名带 01_、02_ 前缀）。</p>
+      <p class="hint" id="dropzone-summary"></p>
       <div class="table-wrap">
-        <table>
+        <table class="dropzone-table">
           <thead><tr><th>文件名</th><th>来源路径</th><th>Collection</th><th>目标</th><th>方式</th><th>状态 / 提示</th></tr></thead>
           <tbody id="dropzone-rows"><tr><td colspan="6" class="empty">尚未准备</td></tr></tbody>
         </table>
