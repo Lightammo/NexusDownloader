@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Installs the Nexus Downloader native messaging host for Chromium browsers.
+    Installs the ModTrace native messaging host for Chromium browsers.
 
 .DESCRIPTION
     - builds NexusHost.exe (a tiny launcher for node host.js)
@@ -166,7 +166,7 @@ Write-Step "Writing native messaging host manifest"
 $hostManifestPath = Join-Path $hostDir 'com.nexusdownloader.host.json'
 $hostManifest = [ordered]@{
     name            = 'com.nexusdownloader.host'
-    description     = 'Nexus Downloader native host (IDM bridge)'
+    description     = 'ModTrace native host (IDM bridge)'
     path            = $launcherExe
     type            = 'stdio'
     allowed_origins = @("chrome-extension://$extensionId/")

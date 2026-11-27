@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - turn a file id into a signed CDN link, from inside the
+ * ModTrace - turn a file id into a signed CDN link, from inside the
  * logged-in Nexus page.
  *
  * Split out of content.js so the Collections queue can reuse exactly the same
@@ -10,7 +10,7 @@
  * Cloudflare clearance the user already earned.
  */
 (function (root) {
-  const U = root.NexusDownloader;
+  const U = root.ModTraceCore;
   if (!U) return;
 
   const GENERATE_ENDPOINT = '/Core/Libs/Common/Managers/Downloads?GenerateDownloadUrl';

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - pacing maths for the Collections queue.
+ * ModTrace - pacing maths for the Collections queue.
  *
  * Pure functions only. The queue asks "how long until the next hand-off" and
  * "how many files may be in flight at once"; the tests pin the numbers.

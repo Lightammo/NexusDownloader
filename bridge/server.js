@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - local bridge (MVP fallback transport)
+ * ModTrace - local bridge (MVP fallback transport)
  *
  * Runs as a normal user process and accepts requests from the browser
  * extension on http://127.0.0.1:38765. It validates the URL, then hands it to
@@ -356,7 +356,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   const address = `http://${HOST}:${PORT}`;
   log({ event: 'bridge-start', version: VERSION, address, pid: process.pid, idmPath: config.idmPath, downloadDir: config.downloadDir, collectionRoot: config.collectionRoot });
-  process.stdout.write(`Nexus Downloader bridge listening on ${address}\n`);
+  process.stdout.write(`ModTrace bridge listening on ${address}\n`);
 });
 
 server.on('error', (err) => {

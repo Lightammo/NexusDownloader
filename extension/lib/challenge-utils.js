@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - pure helpers for the Cloudflare recovery flow.
+ * ModTrace - pure helpers for the Cloudflare recovery flow.
  *
  * The queue never tries to solve a challenge. It opens the file page in a real
  * browser tab and watches that tab: a managed challenge usually clears itself in

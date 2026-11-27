@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - Native Messaging Host
+ * ModTrace - Native Messaging Host
  *
  * Chrome launches this process and speaks the native-messaging wire protocol:
  *   4-byte little-endian length + UTF-8 JSON payload, on stdin/stdout.

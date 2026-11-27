@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - pure helpers for Collections batch downloads.
+ * ModTrace - pure helpers for Collections batch downloads.
  *
  * Loaded by the content script, the service worker (importScripts) and the
  * local bridge (require). Nothing in here touches the DOM, chrome.* or fs.

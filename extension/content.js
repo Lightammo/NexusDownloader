@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - Nexus page content script
+ * ModTrace - Nexus page content script
  *
  * One-click flow (v0.2):
  *   Files page -> user clicks "Manual download"
@@ -15,7 +15,7 @@
  */
 
 (() => {
-  const U = globalThis.NexusDownloader;
+  const U = globalThis.ModTraceCore;
   const FL = globalThis.NexusFileLink;
   if (!U || !FL) return;
 
@@ -180,7 +180,7 @@
     root.querySelector('.toast').className = 'toast ' + (ok ? 'ok' : 'bad');
     root.querySelector('.icon').textContent = options.icon || (ok ? '↓' : '!');
     root.querySelector('.title').textContent =
-      options.title || (ok ? 'Nexus Downloader' : 'IDM 接管失败');
+      options.title || (ok ? 'ModTrace' : 'IDM 接管失败');
     root.querySelector('.sub').textContent = options.text || '';
 
     const action = root.querySelector('.action');
@@ -861,7 +861,7 @@
           gameDomain,
           modId: U.modIdFromPath(location.pathname)
         });
-        console.warn('[NexusDownloader] 没有找到 file_id，点击诊断：', diagnostic);
+        console.warn('[ModTrace] 没有找到 file_id，点击诊断：', diagnostic);
         try {
           chrome.storage.local.set({ lastDiagnostic: diagnostic });
         } catch (_) {

@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Starts the Nexus Downloader local bridge if it is not already running.
+    Starts the ModTrace local bridge if it is not already running.
 .DESCRIPTION
     Also warns when the bridge already on the port is an older build: v0.3 added
     the Collections endpoints (/check, /idmHistory, subdir), and an old process

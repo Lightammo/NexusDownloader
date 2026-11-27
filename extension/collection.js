@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - Collections panel.
+ * ModTrace - Collections panel.
  *
  * Lives on /games/<game>/collections/<slug>. Shows every mod in the collection,
  * lets the user pick some or all of them, and hands the files to IDM one at a
@@ -17,7 +17,7 @@
  * lib/file-link.js (all listed before this file in manifest.json).
  */
 (() => {
-  const U = globalThis.NexusDownloader;
+  const U = globalThis.ModTraceCore;
   const C = globalThis.NexusCollection;
   const P = globalThis.NexusQueuePacing;
   const FL = globalThis.NexusFileLink;
@@ -2252,7 +2252,7 @@
 
   function reportBootError(err) {
     const message = (err && err.stack) || (err && err.message) || String(err);
-    console.error('[NexusDownloader] 合集面板初始化失败：', err);
+    console.error('[ModTrace] 合集面板初始化失败：', err);
     try {
       chrome.runtime.sendMessage({
         type: 'nd:log',

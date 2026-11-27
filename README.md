@@ -1,4 +1,4 @@
-# Nexus Downloader
+# ModTrace
 
 把 Nexus Mods 的下载交给 Internet Download Manager（IDM），并把下载过的 Mod 整理成本地资源库。
 
@@ -23,6 +23,8 @@ Chrome/Edge 扩展  ──HTTP──▶  本地 Node 桥接  ──命令行─�
 **下载执行始终是「扩展 → 桥接 → IDM」**；ModTrace 只读取下载目录和桥接接口，不转发、不接管下载。
 
 > 当前版本 **v1.0.0**，面向 Windows。单文件一键下载、合集批量下载和本地 Mod 资源管理器都可用，Nexus 免费账号即可。
+>
+> **命名说明**：产品名是 **ModTrace**；仓库目录和 GitHub 仓库仍沿用历史名称 `NexusDownloader`。扩展 ID、端口（38765 / 38766）、`native-host\config.json`、`router\data\` 都没有变化，升级不需要迁移数据。
 >
 > **快速导航**：[功能](#功能) · [前置条件](#前置条件) · [安装](#安装) · [联调](#联调确认链路真的接上了) · [日常使用](#日常使用) · [配置](#配置) · [排错](#常见故障排查) · [卸载](#卸载--清理)
 
@@ -151,7 +153,7 @@ node .\tools\test-bridge.js ping
 powershell -ExecutionPolicy Bypass -File .\bridge\install-autostart.ps1
 ```
 
-它会在 Windows 启动目录创建 `Nexus Downloader Bridge.lnk`，然后立即启动桥接。移动仓库目录后需要重新运行。
+它会在 Windows 启动目录创建 `ModTrace Bridge.lnk`（并清理旧名 `Nexus Downloader Bridge.lnk`），然后立即启动桥接。移动仓库目录后需要重新运行。
 
 > 如果端口上已经有一个旧版本桥接，`start.ps1` 会提示。用 `.\bridge\start.ps1 -Restart` 结束旧进程并重启。
 
@@ -160,7 +162,7 @@ powershell -ExecutionPolicy Bypass -File .\bridge\install-autostart.ps1
 1. 打开 `chrome://extensions` 或 `edge://extensions`。
 2. 打开右上角 **开发者模式**。
 3. 点 **加载已解压的扩展程序**，选择仓库里的 `extension/` 目录。
-4. 确认扩展 ID 是 `hmbgeaflhfjfabnbllcbnicelnbamooh`（`manifest.json` 里的 `key` 固定了它）。
+4. 确认扩展 ID 是 `hmbgeaflhfjfabnbllcbnicelnbamooh`（`manifest.json` 里的 `key` 固定了它），扩展名称显示为 **ModTrace**。
 5. 建议把扩展固定到工具栏，方便看状态。
 
 **独立验证**：点扩展图标，弹窗顶部应显示：
@@ -455,7 +457,7 @@ Get-Content .\bridge\bridge.log -Tail 5
 | `bridge\bridge.log` | 桥接收到的请求（JSON lines）。只有真正发到桥接的请求才会写这里 |
 | 扩展弹窗 → 最近记录 / 复制诊断 | 点击结果、失败原因、页面 DOM 诊断 |
 | 合集面板 → 日志 | 换链接、下发、落盘、限速、验证，最近 200 条 |
-| Nexus 页面 F12 Console | 搜 `[NexusDownloader]`，可看页面内解析失败详情 |
+| Nexus 页面 F12 Console | 搜 `[ModTrace]`，可看页面内解析失败详情 |
 | 扩展 Service Worker | `chrome://extensions` → 扩展卡片 →“检查视图” |
 | `router\data\modtrace.db` | router 的索引、任务、标签、浏览记录；面板状态栏/API 是它的运行视图 |
 | `router\data\meta\` | 已缓存的 Mod 简介图 |
@@ -493,7 +495,8 @@ if ($conn) { Stop-Process -Id $conn.OwningProcess -Force }
 ```
 
 4. 删除桥接的开机启动快捷方式：
-   `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Nexus Downloader Bridge.lnk`
+   `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\ModTrace Bridge.lnk`
+   （如果还有旧名 `Nexus Downloader Bridge.lnk`，一并删除）
 5. 如果运行过 `configure-idm.ps1`，还原 IDM 设置：
 
 ```powershell

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - read-only view of IDM's download history.
+ * ModTrace - read-only view of IDM's download history.
  *
  * IDM has no command line export, so we use what it leaves on disk:
  *

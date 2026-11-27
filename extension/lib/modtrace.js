@@ -37,7 +37,7 @@
       version = found ? found[1] : '';
     }
     const authorEl = document.querySelector('meta[name="author"], .author a, [class*="author"] a');
-    const U = globalThis.NexusDownloader;
+    const U = globalThis.ModTraceCore;
     return {
       modId: match ? match[1] : '',
       name: meta('title') || document.title || '',

@@ -1,4 +1,4 @@
-# Nexus Downloader 开发文档
+# ModTrace 开发文档
 
 > 适用版本：**v1.0.0**（extension / bridge 同版本；router 独立进程同为 1.0.0）
 > 最后更新：2026-11-05
@@ -448,7 +448,7 @@ IDM 历史（注册表 / 日志）只用于**去重**（“这个文件以前下
 
 - `chrome.storage.local.events`：最多 20 条，弹出「最近记录」。
 - 失败时 content 会：
-  - `console.warn('[NexusDownloader] …', diagnostic)`；
+  - `console.warn('[ModTrace] …', diagnostic)`；
   - 写 `chrome.storage.local.lastDiagnostic`；
   - 弹窗「复制诊断」可复制按钮 outerHTML、祖先属性、候选 file_id。
 - `lastDiagnostic` 不包含账号密码/Cookie，但包含页面 DOM 片段；发到公开 issue 前先检查。
@@ -710,7 +710,7 @@ node --check bridge\idm-history.js
 - 桥接：`bridge/bridge.log`（JSON lines，只记到桥接的请求）；合集事件 `skip-existing`、`spawned.subdir`
 - 扩展弹窗：最近记录 / 复制诊断
 - 合集面板：日志（最近 200 条）
-- Nexus 页面：F12 Console 搜 `[NexusDownloader]`
+- Nexus 页面：F12 Console 搜 `[ModTrace]`
 - Service Worker：`chrome://extensions` → 检查视图
 - Native Host：`native-host/logs/host.log`
 

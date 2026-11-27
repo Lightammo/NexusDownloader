@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - background service worker
+ * ModTrace - background service worker
  *
  * Flow:
  *   Nexus file page -> browser starts a CDN download

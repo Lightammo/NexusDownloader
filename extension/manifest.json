@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Nexus Downloader (IDM Bridge)",
+  "name": "ModTrace",
+  "short_name": "ModTrace",
   "version": "1.0.0",
-  "description": "把 Nexus Mods 的下载交给 IDM：文件页一键下载，合集页按间隔+并发批量下载（同名文件不重复下载）。",
+  "description": "把 Nexus Mods 的下载交给 IDM：文件页一键下载、合集批量下载，并支持本地 ModTrace 资源库。",
   "minimum_chrome_version": "109",
   "permissions": [
     "downloads",
@@ -21,7 +22,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Nexus Downloader",
+    "default_title": "ModTrace",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

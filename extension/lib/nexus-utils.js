@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Nexus Downloader - pure helpers shared by the content script and the tests.
+ * ModTrace - pure helpers shared by the content script and the tests.
  *
  * Nothing in here touches the DOM or chrome.*; content.js passes in plain
  * values. Keeping these functions side-effect free makes the brittle part of
@@ -11,7 +11,7 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  if (root) root.NexusDownloader = api;
+  if (root) root.ModTraceCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
