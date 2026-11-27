@@ -23,6 +23,7 @@ const archiveMeta = require('./services/archive-meta.js');
 const extensionSync = require('./services/extension-sync.js');
 const fileTasks = require('./services/file-tasks.js');
 const identity = require('./services/identity.js');
+const requirements = require('./services/requirements.js');
 
 const MAX_BODY = 2 * 1024 * 1024;
 const startTime = Date.now();
@@ -255,6 +256,21 @@ const server = http.createServer(async (req, res) => {
       for (const check of all('SELECT * FROM file_size_checks')) {
         sizeChecks.set(core.resourceKey(check.game_domain, check.mod_id, check.file_id), check);
       }
+      // Prerequisites are cached per mod; build the lookup once per request.
+      const reqChecked = new Set();
+      for (const check of all('SELECT game_domain, mod_id FROM mod_req_checks')) {
+        reqChecked.add(core.text(check.game_domain).toLowerCase() + '|' + core.text(check.mod_id));
+      }
+      const reqByMod = new Map();
+      for (const requirement of all('SELECT * FROM mod_requirements')) {
+        const key = core.text(requirement.game_domain).toLowerCase() + '|' + core.text(requirement.mod_id);
+        if (!reqByMod.has(key)) reqByMod.set(key, []);
+        reqByMod.get(key).push(requirement);
+      }
+      const libraryMods = new Set();
+      for (const item of all('SELECT DISTINCT game_domain, mod_id FROM file_index')) {
+        libraryMods.add(core.text(item.game_domain).toLowerCase() + '|' + core.text(item.mod_id));
+      }
       const locationMap = new Map();
       for (const location of all('SELECT game_domain, mod_id, file_id, path FROM file_locations')) {
         const key = core.resourceKey(location.game_domain, location.mod_id, location.file_id);
@@ -295,6 +311,28 @@ const server = http.createServer(async (req, res) => {
           copies: paths.length || (row.path ? 1 : 0),
           paths: paths.length > 1 ? paths : undefined,
           sizeCheck: sizeChecks.get(key) || null,
+          requirements: (() => {
+            const reqKey = core.text(row.game_domain).toLowerCase() + '|' + core.text(metaId);
+            if (!reqChecked.has(reqKey)) return { checked: false, total: 0, missing: 0, list: [] };
+            const list = (reqByMod.get(reqKey) || []).map((requirement) => {
+              const domain = core.text(requirement.req_game_domain).toLowerCase();
+              const modId = core.text(requirement.req_mod_id);
+              return {
+                name: core.text(requirement.req_name),
+                gameDomain: domain,
+                modId,
+                notes: core.text(requirement.notes),
+                external: !!requirement.external,
+                present: !requirement.external && !!domain && libraryMods.has(domain + '|' + modId)
+              };
+            });
+            return {
+              checked: true,
+              total: list.length,
+              missing: list.filter((item) => !item.external && !item.present).length,
+              list
+            };
+          })(),
           integrity: integrity.get(key) || { kind: 'unchecked', label: '未核对' }
         });
       });
@@ -516,6 +554,24 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && route === '/api/collections/check') {
       return writeJson(res, 200, await collections.check(url.searchParams.get('id')));
+    }
+
+    // ---- prerequisites (Nexus "Mod requirements") --------------------------
+    if (req.method === 'POST' && route === '/api/collections/requirements') {
+      const body = await readBody(req);
+      return writeJson(res, 200, await requirements.collectionReport(
+        body.collectionId || body.id,
+        { limit: body.limit, force: body.force }
+      ));
+    }
+
+    if (req.method === 'POST' && route === '/api/index/requirements') {
+      const body = await readBody(req);
+      return writeJson(res, 200, await requirements.forIndexRow(
+        body.gameDomain || body.game_domain || '',
+        body.modId || body.mod_id || '',
+        { fetch: body.fetch !== false }
+      ));
     }
 
     if (req.method === 'POST' && route === '/api/dropzone/prepare') {

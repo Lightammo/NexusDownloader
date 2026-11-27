@@ -203,9 +203,31 @@ const SCHEMA = `
     updated_at   INTEGER NOT NULL DEFAULT 0
   );
 
-  -- Last byte-size comparison against the file that Nexus currently lists.
-  CREATE TABLE IF NOT EXISTS file_size_checks (
+  -- Which mods have been asked for their Nexus "requirements" list.
+  CREATE TABLE IF NOT EXISTS mod_req_checks (
     game_domain TEXT NOT NULL,
+    mod_id      TEXT NOT NULL,
+    game_id     TEXT NOT NULL DEFAULT '',
+    req_count   INTEGER NOT NULL DEFAULT 0,
+    fetched_at  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_domain, mod_id)
+  );
+
+  -- Cached prerequisite mods (the Nexus "Mod requirements" widget).
+  CREATE TABLE IF NOT EXISTS mod_requirements (
+    game_domain     TEXT NOT NULL,
+    mod_id          TEXT NOT NULL,
+    req_game_domain TEXT NOT NULL DEFAULT '',
+    req_mod_id      TEXT NOT NULL,
+    req_name        TEXT NOT NULL DEFAULT '',
+    notes           TEXT NOT NULL DEFAULT '',
+    external        INTEGER NOT NULL DEFAULT 0,
+    fetched_at      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_domain, mod_id, req_game_domain, req_mod_id)
+  );
+
+  -- Last byte-size comparison against the file that Nexus currently lists.
+  CREATE TABLE IF NOT EXISTS file_size_checks (    game_domain TEXT NOT NULL,
     mod_id      TEXT NOT NULL,
     file_id     TEXT NOT NULL,
     nexus_bytes INTEGER NOT NULL DEFAULT 0,

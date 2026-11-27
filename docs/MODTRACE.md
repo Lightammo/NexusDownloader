@@ -138,6 +138,8 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 | POST | `/api/collections/import` | 导入 JSON manifest |
 | POST | `/api/collections/import-url` | 用 N 网公开 GraphQL 读取指定 revision，回填本地索引并按文件名重建标签 |
 | GET | `/api/collections/check` | 完整性检查（缺失/版本不符/大小不符） |
+| POST | `/api/collections/requirements` | 前置检查：`{collectionId, limit?, force?}`，返回 `entries[]`（in-collection / in-library / missing / external）、`counts`、`pending` |
+| POST | `/api/index/requirements` | 单个 Mod 的前置（资源库详情用）：`{gameDomain, modId, fetch?}` |
 | POST | `/api/dropzone/prepare` | 按 Collection 的标签取本地文件，建同盘硬链接；返回 `counts/prepared/expected/complete`，清单里没有本地文件的列 `not-local` |
 | POST | `/api/dropzone/open` | 在资源管理器中打开该 Collection 的导出目录（只允许 Dropzone 根目录内的路径） |
 | GET | `/api/dropzone/progress` | 建链进度：`running/total/done/percent/finishedAt/summary`，面板每 300ms 轮询 |
@@ -192,6 +194,14 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 ### 5.4 跨合集的重复下载
 
 合集面板下发前的预检现在有四个来源：目标目录磁盘、扩展下发台账（同目录）、IDM 历史（按原始归档名）、**ModTrace 索引**（`/api/index/lookup`，按 `(gameId, modId, fileId)`，跨目录且不受 IDM 清空影响）。命中任一条即标记为重复、默认不勾选；索引命中显示「本地已有」。router 离线时这一路静默跳过，不影响原有行为。
+
+### 5.5 前置依赖（Nexus "Mod requirements"）
+
+- 数据源：`mod(gameId, modId) { modRequirements { nexusRequirements { nodes { modId modName notes } } } }`，免费账号可用；结果按 7 天缓存进 `mod_requirements` + `mod_req_checks`。
+- 合集面板「前置检查」按合集内每个 Mod 读取前置，分四类：**合集内**（不用管）/ **本地已有但不在合集** / **缺失**（两边都没有）/ **站外**（作者指向非 Nexus 页面）。
+- 资源库：行的标题旁出现「缺前置 N」标记；详情抽屉里有「前置」一行和依赖 chips（绿=已有、红=缺、橙=站外），未查过的行提供「查前置」按钮按单个 Mod 拉取。
+- 限制：前置由作者在 N 网手动勾选，可能漏填或过时；`legacyModRequirementsEnabled` 关闭的老 Mod 查不到；N 网接口对个别 Mod 返回错误时只计入「读取失败」，不影响其余结果。
+- 成本：一个 274 个 Mod 的合集首轮约 60 秒（每轮最多 200 个，面板会自动续查），之后走缓存秒开。
 
 ---
 

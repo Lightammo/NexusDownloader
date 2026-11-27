@@ -274,6 +274,19 @@ function detailHtml(row) {
         ? `<span class="bad-text">不一致，N 网记录 ${fmtSize(check.nexus_bytes)}</span>`
         : 'N 网无该文件大小记录';
   const sizeMismatch = check && check.verdict === 'mismatch';
+  const req = row.requirements || { checked: false, total: 0, missing: 0, list: [] };
+  const reqChips = (req.list || []).map((item) => {
+    const cls = item.external ? 'ext' : (item.present ? 'ok' : 'bad');
+    const label = item.name || ((item.gameDomain || '') + ' #' + item.modId);
+    const suffix = item.external ? ' · 站外' : (item.present ? ' · 已有' : ' · 缺');
+    return `<span class="req-chip ${cls}" title="${esc(item.notes || '')}">${esc(label)}${suffix}</span>`;
+  }).join('');
+  const reqSummary = !req.checked
+    ? '未检查'
+    : (req.total ? `${req.total} 个 · 缺 ${req.missing} 个` : '<span class="ok-text">无前置</span>');
+  const reqBlock = `<div class="req-block"><span class="k">前置依赖</span>${req.checked
+    ? (reqChips || '<span class="muted">N 网没有登记前置</span>')
+    : '<span class="muted">点「查前置」从 N 网读取</span>'}</div>`;
   return `<tr class="detail" data-detail="${esc(rowKey(row))}"><td colspan="7">
     <div class="detail-inner">
       <div class="detail-grid">
@@ -284,14 +297,17 @@ function detailHtml(row) {
         <div><span class="k">入库时间</span><span class="v">${fmtTime(row.downloaded_at)}</span></div>
         <div><span class="k">归档大小</span><span class="v">${fmtSize(row.size)}${Number(row.copies) > 1 ? ' · ' + row.copies + ' 份副本' : ''}</span></div>
         <div><span class="k">N 网大小</span><span class="v">${sizeCheckLabel}</span></div>
+        <div><span class="k">前置</span><span class="v">${reqSummary}</span></div>
         <div><span class="k">游戏</span><span class="v">${esc(row.gameName || '未识别')}</span></div>
         <div><span class="k">本地记录</span><span class="v">${esc(row.mod_id)} / ${esc(row.file_id)}</span></div>
       </div>
       <div class="detail-path"><span class="k">归档文件</span><span class="v mono">${esc(row.path || row.filename || '—')}</span></div>
+      ${reqBlock}
       <p class="detail-summary">${esc(row.summary || '暂无简介。可在右上角「更多」里用「从 N 网补全信息」或「从归档提取信息」补齐。')}</p>
       <div class="detail-bar">
         <div class="detail-tags">${tagLine}</div>
         <div class="detail-actions">
+          ${!req.checked && /^\d+$/.test(String(displayMod)) ? `<button data-act="requirements" data-game="${esc(row.gameDomain || '')}" data-mod="${esc(displayMod)}" title="从 N 网读取这个 Mod 的前置列表">查前置</button>` : ''}
           ${sizeMismatch && page ? `<button class="danger" data-act="redownload" data-page="${esc(page)}" title="本地 ${fmtSize(check.local_bytes)} / N 网 ${fmtSize(check.nexus_bytes)}">重新下载</button>` : ''}
           ${!identified ? `<button data-act="identify" data-mod="${esc(row.mod_id)}" data-file="${esc(row.file_id)}" data-game="${esc(row.gameDomain || '')}" title="按文件名/大小比对 N 网文件列表，必要时计算 MD5">识别来源</button>` : ''}
           ${page ? `<button data-act="open" data-page="${esc(page)}">在 N 网打开</button>` : ''}
@@ -321,13 +337,17 @@ function rowHtml(row) {
   const copies = Number(row.copies) > 1
     ? `<span class="tag more copies" title="${esc((row.paths || []).join('\n'))}">${row.copies} 份</span>` : '';
   const check = row.sizeCheck;
+  const req = row.requirements || { checked: false, total: 0, missing: 0, list: [] };
+  const reqFlag = req.checked && req.missing
+    ? `<span class="req-flag" title="${esc((req.list || []).filter((item) => !item.external && !item.present)
+      .map((item) => item.name || ('Mod ' + item.modId)).join('、'))}">缺前置 ${req.missing}</span>` : '';
   const sizeFlag = check && check.verdict === 'mismatch'
     ? `<span class="size-warn" title="与 N 网记录不一致：本地 ${fmtSize(check.local_bytes)} / N 网 ${fmtSize(check.nexus_bytes)}">!</span>`
     : '';
   return `<tr class="row${expanded ? ' expanded' : ''}" data-key="${esc(key)}" tabindex="0" aria-expanded="${expanded}">
     <td class="thumb-cell">${thumb}</td>
     <td class="main-cell">
-      <div class="title-line"><span class="cell-title">${esc(row.mod_name || ('Mod ' + row.mod_id))}</span>${gameChip}</div>
+      <div class="title-line"><span class="cell-title">${esc(row.mod_name || ('Mod ' + row.mod_id))}</span>${gameChip}${reqFlag}</div>
       <span class="filename" title="${esc(row.filename)}">${esc(row.filename || '—')}</span>
     </td>
     <td class="version">${esc(row.version || '—')}</td>
@@ -515,6 +535,50 @@ async function loadVisits() {
     : '<tr><td colspan="6" class="empty">时间范围内没有“看过但没下”的 Mod</td></tr>';
 }
 
+function renderRequirements(data) {
+  const counts = data.counts || {};
+  const missing = data.missing || [];
+  const inLibrary = data.inLibraryOnly || [];
+  const external = (data.entries || []).filter((entry) => entry.status === 'external');
+  const block = (title, items, cls, suffix) => items.length ? `<div class="${cls}"><h4>${title} (${items.length})</h4><ul>${items.map((entry) =>
+    `<li><strong>${esc(entry.modName || ('Mod ' + entry.modId))}</strong> 需要 ${esc(entry.reqName || entry.reqModId)}${suffix ? esc(suffix(entry)) : ''}${entry.notes ? ' · ' + esc(entry.notes) : ''}</li>`).join('')}</ul></div>` : '';
+  $('requirements-result').innerHTML =
+    `<p>${esc(data.name || '')}：${data.mods} 个 Mod，已检查 ${data.checked}` +
+    (data.pending ? `，待检查 ${data.pending}（再点一次继续）` : '') +
+    `。前置：合集内 ${counts['in-collection'] || 0} · 本地已有 ${counts['in-library'] || 0} · ` +
+    `缺失 <strong>${counts.missing || 0}</strong>${counts.external ? ' · 站外 ' + counts.external : ''}` +
+    (data.errors ? ` · 读取失败 ${data.errors}` : '') + '。</p>' +
+    block('缺失前置', missing, 'bad', () => '') +
+    block('本地有但不在合集', inLibrary, 'warn', () => '') +
+    block('站外依赖（需手动确认）', external, 'warn', () => '') +
+    (!missing.length && !inLibrary.length && !external.length ? '<p>没有发现缺失前置。</p>' : '');
+}
+
+async function runRequirements() {
+  const id = $('collection-check-select').value;
+  if (!id) return toast('请先导入并选择一个 Collection');
+  toast('正在读取 N 网前置信息，首次可能较慢…');
+  $('requirements-result').innerHTML = '<p class="muted">正在读取前置信息…</p>';
+  let data = null;
+  try {
+    for (let round = 0; round < 6; round += 1) {
+      data = await api('/api/collections/requirements', {
+        method: 'POST',
+        body: { collectionId: id, limit: 120 }
+      });
+      if (!data || !data.ok) return toast((data && data.error) || '前置检查失败');
+      if (!data.pending) break;
+      $('requirements-result').innerHTML =
+        `<p class="muted">已检查 ${data.checked} / ${data.mods} 个 Mod，继续读取…</p>`;
+    }
+    renderRequirements(data);
+    const missing = (data.counts && data.counts.missing) || 0;
+    toast('前置检查完成：缺 ' + missing + ' 项' + (data.pending ? '，还有 ' + data.pending + ' 个待检查' : ''));
+  } catch (err) {
+    toast('前置检查失败：' + err.message);
+  }
+}
+
 async function runIntegrity() {
   const id = $('collection-check-select').value;
   if (!id) return toast('请先导入并选择一个 Collection');
@@ -639,6 +703,32 @@ document.addEventListener('click', async (event) => {
     if (act === 'redownload') {
       window.open(button.dataset.page, '_blank', 'noopener');
       toast('已打开 N 网文件页：重新下载后点「同步状态」刷新大小');
+      return;
+    }
+    if (act === 'requirements') {
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = '读取中…';
+      try {
+        const data = await api('/api/index/requirements', {
+          method: 'POST',
+          body: { gameDomain: button.dataset.game, modId: button.dataset.mod }
+        });
+        if (data.checked) {
+          toast(data.total
+            ? '前置 ' + data.total + ' 个，本地缺 ' + data.missing + ' 个'
+            : '这个 Mod 在 N 网没有登记前置');
+          await loadIndex();
+        } else {
+          toast('没有读到前置信息（可能是网络或 N 网接口问题）');
+          button.disabled = false;
+          button.textContent = original;
+        }
+      } catch (err) {
+        toast('读取失败：' + err.message);
+        button.disabled = false;
+        button.textContent = original;
+      }
       return;
     }
     if (act === 'identify') {
@@ -866,6 +956,7 @@ $('import-manifest').addEventListener('click', async () => {
   }
 });
 $('run-check').addEventListener('click', runIntegrity);
+$('run-requirements').addEventListener('click', runRequirements);
 $('dropzone-collection').addEventListener('change', () => {
   $('dz-progress').hidden = true;
   $('dz-bar').style.width = '0%';
