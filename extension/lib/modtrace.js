@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ModTrace content-script helper (v1.0.0).
+ * ModTrace content-script helper (v1.0.1).
  * Every router call goes through the background worker and degrades silently.
  * The existing download path never depends on these helpers.
  */

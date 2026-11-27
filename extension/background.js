@@ -354,15 +354,23 @@ async function collectionCheck(input) {
     .map((item) => NexusCollection.sanitizeFilename(item && (item.uri || item.fileName)))
     .filter(Boolean);
 
-  const [disk, history, ledger] = await Promise.all([
+  const [disk, history, ledger, indexLookup] = await Promise.all([
     names.length ? callBridge('/check', { subdir, names }) : Promise.resolve({ ok: false }),
     useIdmHistory ? callBridge('/idmHistory', {}) : Promise.resolve({ ok: false }),
-    getLedger()
+    getLedger(),
+    // The local library knows every indexed archive, even one that sits in a
+    // different collection's folder and even if IDM's list was cleared.
+    items.length
+      ? callRouter('/api/index/lookup', {
+        items: items.map((item) => ({ key: item.key, filename: item.uri || item.fileName }))
+      }, 4000)
+      : Promise.resolve(null)
   ]);
 
+  const indexed = (indexLookup && indexLookup.ok && indexLookup.data && indexLookup.data.found) || {};
   const records = history && Array.isArray(history.records) ? history.records : [];
   const statuses = {};
-  const counts = { disk: 0, ledger: 0, idm: 0 };
+  const counts = { disk: 0, ledger: 0, idm: 0, index: 0 };
 
   for (const item of items) {
     const key = String((item && item.key) || '');
@@ -382,6 +390,12 @@ async function collectionCheck(input) {
       if (match) {
         status.duplicate = 'idm';
         status.detail = 'IDM 有记录' + (match.record.dateAdded ? ' · ' + match.record.dateAdded : '');
+      } else {
+        const hit = indexed[key];
+        if (hit && hit.present) {
+          status.duplicate = 'index';
+          status.detail = '本地库已有' + (hit.modName ? ' · ' + hit.modName : '');
+        }
       }
     }
 

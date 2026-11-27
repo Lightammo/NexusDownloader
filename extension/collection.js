@@ -78,7 +78,7 @@
     bridge: null,
     bridgeOld: false,
     preflightDone: false,
-    duplicateCounts: { disk: 0, ledger: 0, idm: 0 },
+    duplicateCounts: { disk: 0, ledger: 0, idm: 0, index: 0 },
     logs: [],
     phase: 'idle'
   };
@@ -138,6 +138,7 @@
     if (st.duplicate === 'disk') return '已存在';
     if (st.duplicate === 'ledger') return '已下发';
     if (st.duplicate === 'idm') return 'IDM 已有';
+    if (st.duplicate === 'index') return '本地已有';
     if (!item.available) return item.reason === 'removed' ? '已删除' : '不可下载';
     return '待下载';
   }
@@ -783,7 +784,7 @@
       state.status = new Map();
       state.renderLimit = PAGE_SIZE;
       state.preflightDone = false;
-      state.duplicateCounts = { disk: 0, ledger: 0, idm: 0 };
+      state.duplicateCounts = { disk: 0, ledger: 0, idm: 0, index: 0 };
       setPanelPhase(state.items.length ? 'ready' : 'empty');
 
       await restoreJob(response.items);
@@ -839,7 +840,7 @@
 
     state.dir = response.dir || '';
     state.preflightDone = true;
-    state.duplicateCounts = response.counts || { disk: 0, ledger: 0, idm: 0 };
+    state.duplicateCounts = response.counts || { disk: 0, ledger: 0, idm: 0, index: 0 };
 
     for (const item of state.items) {
       const found = response.statuses && response.statuses[item.key];
@@ -852,10 +853,11 @@
     render();
 
     const counts = state.duplicateCounts;
-    const duplicates = counts.disk + counts.ledger + counts.idm;
+    const duplicates = counts.disk + counts.ledger + counts.idm + (counts.index || 0);
     if (duplicates > 0) {
       setBanner(
         duplicates + ' 个同名文件已跳过：磁盘 ' + counts.disk + ' · 已下发 ' + counts.ledger + ' · IDM ' + counts.idm +
+          (counts.index ? ' · 本地库 ' + counts.index : '') +
           '。点行内“重下”覆盖。',
         ''
       );
