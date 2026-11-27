@@ -263,6 +263,22 @@ Get-Content .\bridge\bridge.log -Tail 5
 
 合集下载期间请保留这个标签页（不要关闭），切到后台也可以（后台会放慢节奏）。免费账号 + 限速换链接：100 个 mod 大约 8–10 分钟全部下发，实际下载完成时间看网速和 IDM 队列。
 
+### 本地 Mod 资源管理器（ModTrace，可选）
+
+如果想把下载过的归档也管起来，可以启动 ModTrace（独立本地进程，端口 38766）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\router\start.ps1
+# 面板 http://127.0.0.1:38766/
+```
+
+- 资源按**游戏**组织：`(game, mod_id, file_id)` 全局唯一，不同游戏的 mod 不互通。
+- Collection 只是**来源标签**：一个文件可以属于多个 Collection，也可以散装；不按 Collection 分文件夹。
+- 面板提供：按游戏浏览的文件索引、文件级下载任务、浏览记录、Collection 完整性检查、硬链接 Dropzone。
+- 扩展只做静默联动：交给 IDM 后登记 `pending`，落盘后自动转「已落盘」。router 没启动时，下载与去重完全不受影响。
+- 数据只在本机 `router\data\`。首次启动会把旧索引升级到 v2，并在同目录留 `modtrace.db.pre-v2.*.bak`；不移动、不删除任何归档。
+- 不读取 Vortex staging 目录；托盘菜单可退出或卸载（卸载保留数据）。
+
 ### 扩展弹窗
 
 - 查看桥接 / IDM / 下载目录状态。
@@ -360,8 +376,9 @@ powershell -ExecutionPolicy Bypass -File .\native-host\uninstall.ps1
 ```
 extension/        Chrome/Edge MV3 扩展（页面拦截、合集面板、弹窗）
 bridge/           本地 Node 桥接（HTTP API、调用 IDM）
+router/           本地 Mod 资源管理器（可选，127.0.0.1:38766，SQLite + 网页面板）
 native-host/      实验性 Native Messaging 宿主，主流程不用
-tools/            IDM 配置、桥接测试、纯函数单测、合集列表打印
+tools/            IDM 配置、桥接测试、纯函数与模型单测、合集列表打印
 downloads/        默认下载目录
 docs/             开发文档
 ```
@@ -372,7 +389,7 @@ docs/             开发文档
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：架构、数据流、消息/桥接契约、Nexus 页面与接口细节、测试矩阵、发布清单。
 - [docs/COLLECTIONS.md](docs/COLLECTIONS.md)：合集批量下载的需求、GraphQL 设计、去重策略、限速与风险记录。
-- [docs/MODTRACE.md](docs/MODTRACE.md)：ModTrace 1.0.0 本地 router（文件索引、浏览记录、Collection 检查、硬链接 Dropzone）；现有桥接与去重逻辑只读调用。
+- [docs/MODTRACE.md](docs/MODTRACE.md)：ModTrace 本地 Mod 资源管理器（游戏键模型、文件任务、Collection 标签、API 与迁移）。
 
 ## 使用边界
 

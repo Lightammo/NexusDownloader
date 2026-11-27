@@ -1,5 +1,9 @@
 # ModTrace 文件任务模型改造方案
 
+> **状态：已实施（schema v2）**。实现以 `docs/MODTRACE.md` 为准；本文件保留设计推导。
+> 与原文的偏差：`file_index.collection` 单值列已删除（标签只存 `collection_file_links`）；
+> 旧 `tasks` 表仍写入但 UI 不再读取；`collection_file_links` 由 Collection 清单同步建立，而不仅由下载任务建立。
+
 把 router 下载任务组织从「Collection 主键」改为「文件任务主键」，Collection 降级为任务上的标签/引用关系。
 
 分支：`feature/modtrace-1.0.0`。本方案只改 router 内部，不触碰下载执行链路。

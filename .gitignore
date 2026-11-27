@@ -20,4 +20,7 @@ tools/idm-settings-backup.json
 
 # ModTrace router: local data stays on this machine
 router/data/
+
+# editor / agent scratch
 .idea/
+.workbuddy/

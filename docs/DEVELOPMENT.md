@@ -147,6 +147,23 @@ Chrome/Edge (MV3)
 | `tools/test-nexus-utils.js` | 解析纯函数单测，当前 17 项 |
 | `native-host/` | 实验性原生宿主；IDM 6.42 上由原生宿主链启动会忽略命令行，故默认走桥接 |
 
+### 3.3 router（ModTrace，可选）
+
+| 文件 | 说明 |
+|---|---|
+| `router/server.js` | HTTP API + 静态面板 + 有界轮询；启动时迁移/合并/建标签 |
+| `router/db.js` | schema v2（游戏键 + 文件任务 + 标签表）与幂等 v1→v2 迁移（VACUUM INTO 备份） |
+| `router/lib/core.js` | 纯函数：`resourceKey` / `gameMatch` / `dedupeIndex` / `compareManifest` |
+| `router/lib/links.js` | Collection 标签读写（`collection_file_links`） |
+| `router/lib/bridge-client.js` | 只读调用桥接 `/ping`、`/check`、`/idmHistory` |
+| `router/services/indexer.js` | 索引写入/校验/轮询/本地导入/别名归一（全部按游戏键） |
+| `router/services/file-tasks.js` | 文件任务：`ensureFileTask` / 状态流转 / `reconcile` / 旧任务迁移 |
+| `router/services/collections.js` | Collection 导入、完整性检查、标签同步 |
+| `router/services/extension-sync.js` | 扩展上报：清单同步 + 文件任务 |
+| `router/services/metadata.js` / `archive-meta.js` / `lib/zip-read.js` | 官方元数据、归档内 modinfo/README/封面 |
+| `router/services/visits.js` / `dropzone.js` | 浏览记录；硬链接 Dropzone |
+| `router/ui/` | 游戏优先的本地面板（无构建、无外部资源） |
+
 > **为什么默认不用 Native Messaging**：`native-host/` 已实现并通过 Chrome/Edge 的握手与 ping 测试，
 > 但在本机 IDM 6.42b63 上，由 Chrome 原生宿主进程链启动的 `IDMan.exe` 会**静默忽略命令行参数**；
 > 同样的参数从普通 Node 进程调用则正常。因此扩展默认走 `127.0.0.1:38765` 的本地桥接，
@@ -615,6 +632,8 @@ node tools\test-collection-utils.js
 node tools\test-queue-pacing.js
 node tools\test-challenge-utils.js
 node tools\test-idm-history.js
+node tools\test-modtrace.js
+node tools\test-router-model.js
 node tools\print-collection.js monsterhunterworld vmu2j4
 node --check extension\content.js
 node --check extension\collection.js
@@ -624,13 +643,15 @@ node --check extension\lib\collection-utils.js
 node --check extension\lib\queue-pacing.js
 node --check extension\lib\challenge-utils.js
 node --check extension\lib\file-link.js
+node --check extension\lib\modtrace.js
 node --check extension\popup.js
 node --check bridge\server.js
 node --check bridge\idm-history.js
 ```
 
 当前单测：`test-nexus-utils` 17 项、`test-collection-utils` 22 项、`test-queue-pacing` 11 项、
-`test-challenge-utils` 10 项、`test-idm-history` 8 项。`print-collection.js` 只依赖公开 GraphQL，是"schema 变了"的哨兵。
+`test-challenge-utils` 10 项、`test-idm-history` 8 项、`test-modtrace` 10 项、`test-router-model` 12 项（临时 DB）。
+`print-collection.js` 只依赖公开 GraphQL，是"schema 变了"的哨兵。
 
 ### 9.2 手动回归矩阵
 
