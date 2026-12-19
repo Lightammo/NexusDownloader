@@ -1,7 +1,6 @@
 'use strict';
 
-/** ModTrace local panel: a game-first mod library. Vanilla JS, no external
- *  dependencies and no remote calls. */
+/** ModTrace local panel: a game-first mod library. Vue handles queue and status filters. */
 
 const $ = (id) => document.getElementById(id);
 const NO_GAME = '__none__';
@@ -206,13 +205,7 @@ function renderGames() {
 }
 
 function renderStatusFilters(rows) {
-  for (const chip of document.querySelectorAll('#status-chips .chip')) {
-    const status = chip.dataset.status;
-    const count = status === '' ? rows.length : rows.filter((row) => row.status === status).length;
-    chip.querySelector('b').textContent = count;
-    chip.classList.toggle('active', status === state.status);
-    chip.setAttribute('aria-pressed', String(status === state.status));
-  }
+  ModTrace.filter(rows, state.status);
 }
 
 function sortRows(rows) {
@@ -456,44 +449,10 @@ $('task-rows').addEventListener('click', async event => {
   await loadTasks();
 });
 
-const queueLabels = {
-  queued: '等待浏览器解析', resolving: '获取链接', retry: '等待重试', verification: '等待验证',
-  sent: '等待落盘', completed: '已落盘', skipped: '已跳过', paused: '已暂停', cancelled: '已取消', failed: '失败'
-};
-async function loadQueue() {
-  const { jobs = [], cooldown } = await api('/api/queue');
-  $('queue-box').hidden = !jobs.length;
-  const remaining = Math.ceil((cooldown - Date.now()) / 1000);
-  $('queue-summary').textContent = jobs.length + ' 个文件' + (remaining > 0 ? ' · 限流冷却 ' + remaining + ' 秒' : '');
-  const html = jobs.map(job => {
-    const links = job.state === 'verification' ? '<a target="_blank" rel="noreferrer" href="' + esc(job.referrer) + '">打开验证页</a> ' : '';
-    const actions = ['failed', 'paused', 'verification'].includes(job.state) ? ['resume', 'cancel']
-      : ['resolving', 'queued', 'retry'].includes(job.state) ? ['pause', 'cancel']
-      : job.state === 'cancelled' ? ['resume'] : [];
-    const buttons = actions.map(action =>
-      '<button data-job="' + job.id + '" data-action="' + action + '">' +
-      { pause: '暂停', cancel: '取消', resume: job.state === 'failed' ? '重试' : '继续' }[action] + '</button>').join('');
-    return '<tr><td><div class="cell-title">' + esc(job.filename) + '</div><span class="cell-sub">' +
-      esc(job.subdir) + '</span></td><td>' + esc(queueLabels[job.state]) + '<span class="cell-sub">' +
-      esc(job.reason) + '</span></td><td>' + links + buttons + '</td></tr>';
-  }).join('');
-  if ($('queue-rows').innerHTML !== html) $('queue-rows').innerHTML = html;
-}
-$('queue-rows').addEventListener('click', async event => {
-  const button = event.target.closest('[data-job]');
-  if (!button) return;
-  const result = await api('/api/queue/control', { method: 'POST', body: {
-    id: Number(button.dataset.job), action: button.dataset.action
-  } });
-  if (!result.ok) toast(result.error);
-  await loadTasks();
-});
-setInterval(() => {
-  if (!document.hidden && $('panel-tasks').classList.contains('active')) loadQueue().catch(() => {});
-}, 3000);
+document.addEventListener('tasks-changed', loadTasks);
 
 async function loadTasks() {
-  await loadQueue().catch(() => {});
+  document.dispatchEvent(new Event('queue-refresh'));
   const params = new URLSearchParams();
   const game = $('task-game').value;
   if (game) params.set('game', game);

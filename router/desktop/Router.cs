@@ -5,7 +5,11 @@ namespace ModTrace;
 
 internal sealed class Router(int port) : IDisposable
 {
+#if UI_SMOKE
+    public static readonly string Root = Path.GetFullPath("router");
+#else
     public static readonly string Root = Path.GetFullPath("../../../../", AppContext.BaseDirectory);
+#endif
     public static readonly string DataDir = Environment.GetEnvironmentVariable("MODTRACE_DATA_DIR") ?? Path.Combine(Root, "data");
     public Uri Origin { get; } = new($"http://127.0.0.1:{port}/");
     private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })

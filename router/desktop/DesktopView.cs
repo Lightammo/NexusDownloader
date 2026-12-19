@@ -10,6 +10,8 @@ internal sealed class DesktopView : WebView2
     private static readonly Dictionary<string, (string File, string Mime)> Assets = new()
     {
         ["/"] = ("index.html", "text/html"),
+        ["/ui/desktop.js"] = ("desktop.js", "text/javascript"),
+        ["/ui/desktop.css"] = ("desktop.css", "text/css"),
         ["/ui/app.js"] = ("app.js", "text/javascript"),
         ["/ui/style.css"] = ("style.css", "text/css")
     };
@@ -35,6 +37,16 @@ internal sealed class DesktopView : WebView2
                 e.Response = env.CreateWebResourceResponse(new MemoryStream(file.Bytes), 200, "OK",
                     $"Content-Type: {file.Mime}; charset=utf-8\r\nCache-Control: no-store");
         };
+        var queue = new Uri(origin, "desktop/queue").AbsoluteUri;
+        var control = new Uri(origin, "desktop/control").AbsoluteUri;
+        core.AddWebResourceRequestedFilter(queue, CoreWebView2WebResourceContext.All);
+        core.AddWebResourceRequestedFilter(control, CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += (_, e) => {
+            if (e.Request.Uri == queue && e.Request.Method == "GET")
+                e.Request.Uri = new Uri(origin, "api/queue").AbsoluteUri;
+            if (e.Request.Uri == control && e.Request.Method == "POST")
+                e.Request.Uri = new Uri(origin, "api/queue/control").AbsoluteUri;
+        };
         core.NavigationStarting += (_, e) => {
             e.Cancel = new Uri(e.Uri).GetLeftPart(UriPartial.Query) != origin.AbsoluteUri;
         };
@@ -47,6 +59,9 @@ internal sealed class DesktopView : WebView2
                 catch (Exception ex) { MessageBox.Show(ex.Message, "无法打开 Nexus Mods"); }
             }
         };
+#if UI_SMOKE
+        await core.AddScriptToExecuteOnDocumentCreatedAsync("window.uiErrors=[]; window.onerror=(msg)=>uiErrors.push(String(msg));");
+#endif
         core.Navigate(origin.AbsoluteUri);
     }
 }

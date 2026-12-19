@@ -12,6 +12,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.22" />
     <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
+    <Content Include="../generated/desktop.js;../generated/desktop.css" Link="ui/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../ui/*" Link="ui/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../extension/icons/icon128.png" Link="icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -21,4 +22,8 @@
       <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
     </ItemGroup>
   </Target>
+  <Target Name="BuildVue" BeforeTargets="PrepareForBuild" Inputs="@(FrontendSource)" Outputs="../generated/desktop.js;../generated/desktop.css">
+    <Exec WorkingDirectory="../.." Command="npm.cmd run build:ui" />
+  </Target>
+  <ItemGroup><FrontendSource Include="../frontend/*;../../package-lock.json" /></ItemGroup>
 </Project>

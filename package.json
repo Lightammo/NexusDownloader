@@ -1,7 +1,19 @@
 {
   "name": "modtrace-desktop",
   "private": true,
-  "scripts": { "typecheck": "tsc --noEmit --strict --target ES2022 --module nodenext extension/lib/protocol.ts" },
-  "dependencies": { "ws": "8.23.4" },
-  "devDependencies": { "typescript": "5.9.3" }
+  "scripts": {
+    "typecheck": "tsc --noEmit --strict --target ES2022 --module nodenext extension/lib/protocol.ts",
+    "build:ui": "vue-tsc -p router/frontend && vite build --config router/frontend/vite.config.mjs"
+  },
+  "dependencies": {
+    "@vitejs/plugin-vue": "6.1.2",
+    "pinia": "3.0.4",
+    "vite": "7.3.8",
+    "vue": "3.5.48",
+    "vue-tsc": "3.4.3",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
 }

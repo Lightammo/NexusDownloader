@@ -83,6 +83,37 @@ internal sealed class MainWindow : Form
                 view.Visible = true;
                 await view.LoadPanel(router.Origin);
                 view.Focus();
+#if UI_SMOKE
+                if (Environment.GetEnvironmentVariable("MODTRACE_UI_SMOKE") == "1" &&
+                    Environment.GetEnvironmentVariable("MODTRACE_TEST") == "1" && router.Origin.Port != 38766)
+                {
+                    for (int i = 0; i < 100; i++)
+                    {
+                        await Task.Delay(150);
+                        if (await view.ExecuteScriptAsync("document.querySelectorAll('#status-chips .chip').length === 4 && !!document.querySelector('#queue-box article')") != "true") continue;
+                        await view.ExecuteScriptAsync("document.querySelector('[data-tab=tasks]').click()");
+                        for (int k = 0; k < 40; k++)
+                        {
+                            await Task.Delay(100);
+                            if (await view.ExecuteScriptAsync("!!document.querySelector('#queue-box article button:enabled')") == "true") break;
+                        }
+                        await view.ExecuteScriptAsync("document.querySelector('#queue-box article button').click()");
+                        for (int j = 0; j < 50; j++)
+                        {
+                            await Task.Delay(100);
+                            if (await view.ExecuteScriptAsync("!!document.querySelector('#queue-box article.paused')") == "true")
+                            {
+                                File.WriteAllText(Path.Combine(Router.DataDir, "ui.ok"), "queue paused");
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                    File.WriteAllText(Path.Combine(Router.DataDir, "ui.json"), await view.ExecuteScriptAsync(
+                        "JSON.stringify([typeof ModTrace,typeof boot,document.querySelector('#status-chips')?.innerText,document.querySelector('#queue-box')?.textContent,document.querySelector('#toast')?.textContent,window.uiErrors])"));
+                    Quit();
+                }
+#endif
             }
             catch (Exception ex)
             {

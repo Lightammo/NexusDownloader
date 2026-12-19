@@ -70,3 +70,6 @@ C   浏览器扩展 ── 配对后的本机接口 ──┐
 - P5 第一批已接入桌面自启的核心。C# 负责 IDM 启动、下载预检决策、资源库去重排序。Node 仍负责 SQLite、队列和文件状态，独立 Bridge 或已在运行的外部服务保持原实现。通过父子进程继承的标准流传递请求，不把签名链接写入日志。下发回执超时保留任务占位。用 `dotnet run --project tools/CoreTests -c Release -- <快照目录>` 对照两套实现，测试只构造 IDM 参数。
 
 - P5 第二批通过 Microsoft.Data.Sqlite.Core 和 Windows 自带的 SQLite 只读打开桌面所选数据库。索引、未下载浏览记录、任务、队列快照及游戏统计均可直接查询。任务和合集标签在同一读事务中获取。Node 保持唯一写入者，负责迁移、状态更新、调度、元数据与归档操作。读取失败时回退到原查询，写入和启动 IDM 不自动重试。跨进程测试覆盖旧库副本、WAL 提交前后、空库、万条记录和任务筛选。
+
+- P5 桌面在拉起子进程之前执行 v2–v5 迁移，使用 SQLite 备份 API、事务及共享 schema.sql 和 backfill.sql。v1 交由兼容导入器。仍依赖 Node 进行调度、HTTP 服务和运行时写入，未达到完全脱离 Node 的验收条件。
+- P6 合集下载队列、资源库状态筛选使用 Vue 3 和 TypeScript。Pinia 管理队列，Vite 生成本地静态文件。WebView2 只将两个指定的队列请求映射到本机接口，未启用任意宿主对象。其余原有界面保留。运行 powershell.exe -NoProfile -File tools/test-window.ps1 以独立端口和模拟数据验证窗口及暂停操作。

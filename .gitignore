@@ -29,3 +29,4 @@ router/desktop/obj/
 
 tools/CoreTests/bin/
 tools/CoreTests/obj/
+router/generated/
