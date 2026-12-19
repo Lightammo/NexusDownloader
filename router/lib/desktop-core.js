@@ -38,7 +38,7 @@ async function read(method, input, fallback) {
   if (enabled) {
     try {
       const rows = await call(method, input);
-      if (Array.isArray(rows)) return rows;
+      if (method === 'queue' ? rows?.ok && Array.isArray(rows.jobs) : Array.isArray(rows)) return rows;
     } catch { /* only read operations may fall back to Node */ }
   }
   return fallback();

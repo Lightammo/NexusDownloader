@@ -48,9 +48,19 @@ async function main() {
     assert.deepEqual(after, visits.listUndownloaded(100, 102));
     assert.deepEqual(await channel.call('index', {}),
       JSON.parse(JSON.stringify(dedupeIndex(store.all('SELECT * FROM file_index')))));
+    process.env.NEXUS_BRIDGE_CONFIG = path.join(process.env.MODTRACE_DATA_DIR, 'mock.json');
+    process.env.NEXUS_BRIDGE_LOG = path.join(process.env.MODTRACE_DATA_DIR, 'test.log');
+    fs.writeFileSync(process.env.NEXUS_BRIDGE_CONFIG, JSON.stringify({ dryRun: true, downloadDir: process.env.MODTRACE_DATA_DIR }));
     const tasks = require('../router/services/file-tasks.js');
     store.db.exec("INSERT INTO file_tasks(game_domain,mod_id,file_id,status) VALUES('core-test','1','2','queued')");
     store.db.exec("INSERT INTO queue_jobs(game_domain,mod_id,file_id,payload) VALUES('core-test','1','2','{}')");
+    const queue = require('../router/services/queue.js');
+    store.run("UPDATE queue_jobs SET payload=? WHERE game_domain='core-test'", [JSON.stringify({
+      filename: '例子.zip', subdir: 'Example', referrer: 'https://www.nexusmods.com/game/mods/1', privateField: 'hidden'
+    })]);
+    const expectedQueue = JSON.parse(JSON.stringify(queue.list()));
+    assert.deepEqual(await channel.call('queue', {}), expectedQueue);
+    assert.deepEqual(await queue.desktopList(), expectedQueue);
     for (const filter of [{}, { game: 'core-test' }, { game: '' }, { status: 'completed' }, { status: 'queued' }]) {
       const expected = tasks.listTasks({ gameDomain: filter.game, status: filter.status });
       assert.deepEqual(await channel.call('tasks', filter), expected);

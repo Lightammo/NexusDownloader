@@ -67,6 +67,30 @@ internal sealed class LibraryStore(string path)
         return Read(command);
     }
 
+    public object Queue()
+    {
+        using var db = Open();
+        using var transaction = db.BeginTransaction(deferred: true);
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT cooldown FROM queue_clock";
+        var cooldown = Convert.ToInt64(command.ExecuteScalar());
+        command.CommandText = """
+            SELECT id,state,until_ms,reason,retries,payload FROM queue_jobs
+            ORDER BY state IN ('completed','skipped','cancelled'), id
+            """;
+        var jobs = Read(command);
+        transaction.Commit();
+        foreach (var job in jobs)
+        {
+            using var payload = JsonDocument.Parse((string)job["payload"]!);
+            job.Remove("payload");
+            foreach (var key in new[] { "filename", "subdir", "referrer" })
+                if (payload.RootElement.TryGetProperty(key, out var value)) job[key] = value.GetString();
+        }
+        return new { ok = true, jobs, cooldown };
+    }
+
     public object Stats()
     {
         using var db = Open();

@@ -19,6 +19,7 @@ internal static class CoreChannel
             var input = root.GetProperty("input");
             object result = root.GetProperty("method").GetString() switch
             {
+                "queue" => store.Queue(),
                 "tasks" => store.Tasks(input),
                 "stats" => store.Stats(),
                 "index" => store.Index(),

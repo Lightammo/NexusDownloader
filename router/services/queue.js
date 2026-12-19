@@ -145,6 +145,10 @@ function control({ id, action }) {
 
 function list(now = Date.now()) {
   reconcile(now);
+  return snapshot();
+}
+
+function snapshot() {
   const { cooldown } = get('SELECT cooldown FROM queue_clock');
   const jobs = all(`SELECT id,state,until_ms,reason,retries,payload FROM queue_jobs
     ORDER BY state IN ('completed','skipped','cancelled'), id`).map(({ payload, ...job }) => {
@@ -154,4 +158,9 @@ function list(now = Date.now()) {
   return { ok: true, jobs, cooldown };
 }
 
-module.exports = { enqueue, claim, resolve, control, list };
+async function desktopList() {
+  reconcile(Date.now());
+  return require('../lib/desktop-core.js').read('queue', {}, snapshot);
+}
+
+module.exports = { enqueue, claim, resolve, control, list, desktopList };

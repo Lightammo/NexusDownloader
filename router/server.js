@@ -391,7 +391,7 @@ const server = http.createServer(async (req, res) => {
       return writeJson(res, 200, { ok: true, tasks });
     }
 
-    if (req.method === 'GET' && route === '/api/queue') return writeJson(res, 200, queue.list());
+    if (req.method === 'GET' && route === '/api/queue') return writeJson(res, 200, await queue.desktopList());
     if (req.method === 'POST' && route.startsWith('/api/queue/')) {
       const handle = new Map([
         ['/api/queue/submit', queue.enqueue], ['/api/queue/claim', () => queue.claim()],
