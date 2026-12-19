@@ -1,0 +1,165 @@
+using System.IO.Compression;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+
+namespace ModTrace;
+internal sealed partial class Router
+{
+    private object ArchiveAction(string route,JsonObject b){
+        if(route.Contains("/api/dropzone/")||route=="GET /api/dropzone")return Zone(route,b);
+        if(route=="POST /api/index/canonicalize"){
+            var updated=Run("""
+                INSERT OR IGNORE INTO file_locations(game_domain,mod_id,file_id,path,size,added_at,updated_at)
+                SELECT game_domain,mod_id,file_id,path,size,downloaded_at,updated_at FROM file_index WHERE path<>''
+                """);
+            return new{ok=true,updated};
+        }
+        if(route is "POST /api/index/idm-backfill" or "POST /api/index/sync"){
+            var records=History().ToArray();
+            int matched=0,updated=0;
+            foreach(var entry in records){
+                var match=Regex.Match(Text(entry,"url"),@"nexus-cdn\.com/(\d+)/(\d+)/");
+                if(!match.Success)continue;
+                var name=Path.GetFileName(Text(entry,"finalName","fileName"));
+                var rows=Rows("SELECT * FROM file_index WHERE filename=$0 COLLATE NOCASE",name);
+                if(rows.Count!=1)continue;
+                matched++;
+                var game=Text(One("SELECT game_domain FROM game_meta WHERE game_id=$0",match.Groups[1].Value),"game_domain");
+                if(game!=""&&Game(rows[0])!=""&&Game(rows[0])!=game)continue;
+                updated+=Run("UPDATE file_index SET official_mod_id=$3 WHERE "+Key+" AND official_mod_id=''",Game(rows[0]),Mod(rows[0]),FileId(rows[0]),match.Groups[2].Value);
+            }
+            return new{ok=true,records=records.Length,matched,updated};
+        }
+        if(route=="POST /api/meta/from-archives"){
+            int scanned=0,enriched=0,images=0;
+            foreach(var row in Rows("SELECT * FROM file_index WHERE status='present' AND path LIKE '%.zip'")){
+                try{
+                    using var archive=ZipFile.OpenRead(Text(row,"path"));scanned++;
+                    var ini=archive.Entries.FirstOrDefault(e=>e.Name.Equals("modinfo.ini",StringComparison.OrdinalIgnoreCase)&&e.Length<262144);
+                    if(ini==null)continue;
+                    using var reader=new StreamReader(ini.Open());
+                    var text=reader.ReadToEnd();
+                    string Field(string key)=>Regex.Match(text,@"(?im)^\s*"+key+@"\s*=\s*([^\r\n]+)").Groups[1].Value.Trim();
+                    enriched+=Run("""
+                        UPDATE file_index SET mod_name=coalesce(nullif($3,''),mod_name),author=coalesce(nullif($4,''),author),
+                        version=coalesce(nullif($5,''),version) WHERE game_domain=$0 AND mod_id=$1 AND file_id=$2
+                        """,Game(row),Mod(row),FileId(row),Field("name"),Field("author"),Field("version"));
+                    var cover=archive.Entries.FirstOrDefault(e=>e.Length<4000000&&Regex.IsMatch(e.Name,@"^(cover|preview|modimage)\.(png|jpg|jpeg|webp)$",RegexOptions.IgnoreCase));
+                    if(cover==null)continue;
+                    var path=ImagePath(Identity(row),Path.GetExtension(cover.Name).ToLowerInvariant());
+                    using(var output=File.Create(path))using(var input=cover.Open())input.CopyTo(output);
+                    Run("""
+                        INSERT INTO mod_meta(mod_id,game_id,game_domain,image_path) VALUES($0,$1,$2,$3)
+                        ON CONFLICT(mod_id,game_id) DO UPDATE SET image_path=$3
+                        """,Mod(row),"local-"+Game(row),Game(row),path);
+                    images++;
+                }catch(Exception ex)when(ex is IOException or InvalidDataException or UnauthorizedAccessException){}
+            }
+            return new{ok=true,scanned,enriched,images};
+        }
+        throw new KeyNotFoundException();
+    }
+    private static string ImagePath(string key,string ext){
+        var dir=Path.Combine(DataDir,"meta");Directory.CreateDirectory(dir);
+        return Path.Combine(dir,Digest(key)+ext);
+    }
+    private async Task<JsonNode> Graph(string query,object variables,bool collection=false){
+        using var response=await http.PostAsJsonAsync(collection?"https://api.nexusmods.com/v2/graphql":"https://api-router.nexusmods.com/graphql",new{query,variables});
+        response.EnsureSuccessStatusCode();
+        var data=await response.Content.ReadFromJsonAsync<JsonObject>();
+        return data?["data"]??throw new ArgumentException("Nexus 未返回有效数据");
+    }
+    private async Task<object> ImportUrl(JsonObject body){
+        var url=Text(body,"url");
+        var match=Regex.Match(url,@"^https://(?:www\.)?nexusmods\.com/(?:games/)?([\w-]+)/collections/([\w-]+)(?:/revisions/(\d+))?");
+        if(!match.Success)throw new ArgumentException("请填写 Nexus 合集网址");
+        string domain=match.Groups[1].Value,slug=match.Groups[2].Value;
+        var data=await Graph("""
+            query($slug:String!,$domainName:String,$revision:Int){
+              collection(slug:$slug,domainName:$domainName){name game{id domainName}}
+              collectionRevision(slug:$slug,domainName:$domainName,revision:$revision){
+                id revisionNumber totalSize modFiles{file{fileId modId version sizeInBytes uri mod{name author}}}
+              }
+            }
+            """,new{slug,domainName=domain,revision=int.TryParse(match.Groups[3].Value,out var n)?n:(int?)null},true);
+        var rev=data["collectionRevision"]??throw new ArgumentException("无法读取合集修订");
+        var items=new JsonArray();
+        foreach(var file in rev["modFiles"]!.AsArray().Select(m=>m?["file"]).OfType<JsonObject>())
+            items.Add(Obj(new{modId=Mod(file),fileId=FileId(file),uri=Filename(file),modName=Text(file["mod"],"name"),
+                author=Text(file["mod"],"author"),version=Text(file,"version"),sizeBytes=Num(file,"sizeInBytes")}));
+        var input=Obj(new{slug,gameDomain=domain,gameId=Text(data["collection"]?["game"],"id"),pageUrl=url.Split('?')[0],name=Text(data["collection"],"name"),
+            revision=Num(rev,"revisionNumber"),revisionId=Text(rev,"id"),totalSize=Num(rev,"totalSize"),items});
+        lock(gate)return Atomic(()=>Manifest(input));
+    }
+    private async Task<object> Online(string path,JsonObject body){
+        if(path=="/api/collections/import-url")return await ImportUrl(body);
+        List<JsonObject> rows;
+        lock(gate)rows=path=="/api/index/identify"?Rows("SELECT * FROM file_index WHERE "+Key,Game(body),Mod(body),FileId(body)):
+            Rows("SELECT * FROM file_index WHERE status='present' ORDER BY updated_at DESC");
+        if(path=="/api/index/identify-loose")rows=rows.Where(x=>Text(x,"official_file_id")=="").Take((int)Math.Clamp(Num(body,"limit",5),1,50)).ToList();
+        int identified=0,errors=0,match=0,mismatch=0,unknown=0,fetched=0,images=0;
+        var games=new Dictionary<string,string>();var seen=new Dictionary<string,JsonArray>();
+        foreach(var row in rows){
+            var domain=Game(row);var mod=Text(row,"official_mod_id","mod_id");
+            try{
+                if(!games.TryGetValue(domain,out var gameId)){
+                    lock(gate)gameId=Text(One("SELECT game_id FROM game_meta WHERE game_domain=$0",domain),"game_id");
+                    if(gameId==""&&domain!="")gameId=Text((await Graph("query($d:String!){game(domainName:$d){id}}",new{d=domain}))["game"],"id");
+                    games[domain]=gameId;
+                }
+                if(path=="/api/meta/enrich"){
+                    if(!int.TryParse(gameId,out var gameNumber)||!int.TryParse(mod,out var modNumber)||seen.ContainsKey(domain+":"+mod))continue;
+                    seen[domain+":"+mod]=[];
+                    var data=await Graph("query($ids:[CompositeIdInput!]!){legacyMods(ids:$ids){nodes{modId name version author summary thumbnailUrl game{id name domainName}}}}",new{ids=new[]{new{gameId=gameNumber,modId=modNumber}}});
+                    var node=data["legacyMods"]?["nodes"]?.AsArray().FirstOrDefault();
+                    if(node==null)continue;
+                    var image="";
+                    if(Uri.TryCreate(Text(node,"thumbnailUrl"),UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&uri.Host.EndsWith(".nexusmods.com",StringComparison.OrdinalIgnoreCase)){
+                        var bytes=await http.GetByteArrayAsync(uri);
+                        if(bytes.Length<4000000){image=ImagePath(domain+mod,".jpg");await File.WriteAllBytesAsync(image,bytes);images++;}
+                    }
+                    lock(gate){
+                        Run("INSERT OR REPLACE INTO game_meta(game_domain,game_id,name,updated_at) VALUES($0,$1,$2,$3)",domain,gameId,Text(node["game"],"name"),Now);
+                        Run("""
+                            INSERT OR REPLACE INTO mod_meta(mod_id,game_id,name,version,author,summary,image_path,game_name,game_domain,fetched_at)
+                            VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)
+                            """,mod,gameId,Text(node,"name"),Text(node,"version"),Text(node,"author"),Text(node,"summary"),image,Text(node["game"],"name"),domain,Now);
+                    }
+                    fetched++;continue;
+                }
+                JsonNode? candidate=null;
+                if(gameId!=""&&int.TryParse(mod,out _)){
+                    var key=gameId+":"+mod;
+                    if(!seen.TryGetValue(key,out var list)){
+                        var data=await Graph("query($g:ID!,$m:ID!){modFiles(gameId:$g,modId:$m){fileId name version sizeInBytes}}",new{g=gameId,m=mod});
+                        list=data["modFiles"]?.AsArray()??[];seen[key]=list;
+                    }
+                    candidate=list.FirstOrDefault(x=>FileId(x)==Text(row,"official_file_id","file_id"));
+                }
+                if(path=="/api/index/check-size"){
+                    var expected=Num(candidate,"sizeInBytes");
+                    if(expected<=0){unknown++;continue;}
+                    var actual=new FileInfo(Text(row,"path")).Length;
+                    if(expected==actual)match++;else mismatch++;
+                    lock(gate)Run("INSERT OR REPLACE INTO file_size_checks VALUES($0,$1,$2,$3,$4,$5,$6)",domain,Mod(row),FileId(row),expected,actual,expected==actual?"match":"mismatch",Now);
+                    continue;
+                }
+                var source="fileId";var fileId=FileId(candidate);
+                if(candidate==null){
+                    var local=new FileInfo(Text(row,"path"));
+                    if(!local.Exists||local.Length>4294967296L||!Archive(local.Name))continue;
+                    using var stream=local.OpenRead();
+                    var hash=Convert.ToHexString(await MD5.HashDataAsync(stream)).ToLowerInvariant();
+                    var hashes=(await Graph("query($m:String!){fileHash(md5:$m){gameId modFileId modFile{modId name version}}}",new{m=hash}))["fileHash"]?.AsArray().Where(h=>gameId==""||Text(h,"gameId")==gameId).ToList();
+                    if(hashes?.Count!=1)continue;
+                    source="md5";candidate=hashes[0]?["modFile"];mod=Mod(candidate);fileId=Text(hashes[0],"modFileId");
+                }
+                if(fileId==""||mod=="")continue;
+                lock(gate)Run("UPDATE file_index SET official_mod_id=$3,official_file_id=$4 WHERE "+Key,domain,Mod(row),FileId(row),mod,fileId);
+                identified++;
+                if(path=="/api/index/identify")return new{ok=true,source,match=new{modId=mod,fileId,name=Text(candidate,"name")}};
+            }catch(Exception e)when(e is HttpRequestException or IOException or TaskCanceledException or ArgumentException){errors++;if(errors>=3)break;}
+        }
+        return new{ok=errors==0||identified+fetched+match+mismatch>0,error=errors>0?"Nexus 请求未完成":"",scanned=rows.Count,@checked=path.EndsWith("check-size")?match+mismatch:rows.Count,identified,errors,match,mismatch,unknown,fetched,images,candidates=rows.Count};
+    }
+}

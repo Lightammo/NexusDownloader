@@ -75,3 +75,9 @@ C   浏览器扩展 ── 配对后的本机接口 ──┐
 - P6 合集下载队列、资源库状态筛选使用 Vue 3 和 TypeScript。Pinia 管理队列，Vite 生成本地静态文件。WebView2 只将两个指定的队列请求映射到本机接口，未启用任意宿主对象。其余原有界面保留。运行 powershell.exe -NoProfile -File tools/test-window.ps1 以独立端口和模拟数据验证窗口及暂停操作。
 
 - P7 首个 Windows x64 体验包通过 tools/package.ps1 生成。自包含 .NET，随包带 Node 24，保留 WebView2 Runtime 和 IDM 前置条件。版本目录与数据分离，安装操作仅面向当前用户。tools/test-package.ps1 -Zip <路径> 从 ZIP 解压并使用包内 Node 执行服务集成测试。尚未在干净 Windows 验证安装、升级、卸载和回退。
+
+## 原生桌面切换
+
+桌面启动 Kestrel 同进程承载两个回环端口，不再拉起或复用 Node、独立 Bridge 与旧 Router。升级前先退出这些服务。桌面按数据库路径持有排他锁，SQLite 迁移和业务写入只经过 C#。旧 JS 服务保留作历史参考和对照测试。Vue 资源构建阶段仍使用 npm。
+
+使用工具 tools/test-native.ps1 在无 Node 的子进程 PATH 中测试，配合 tools/test-window.ps1 验证图形界面。未做真实 Nexus 网络调用或启动 IDM。旧 Node 创建的未完成覆盖任务指纹不兼容时保留暂存文件并要求核对。原生 IDM 历史当前读取注册表，归档内信息提取当前支持 ZIP。

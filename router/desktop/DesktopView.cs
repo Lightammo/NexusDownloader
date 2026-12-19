@@ -6,7 +6,7 @@ namespace ModTrace;
 
 internal sealed class DesktopView : WebView2
 {
-    // Serve only bundled assets in the embedded view. API requests go directly to Node.
+    // Serve only bundled assets in the embedded view. API requests go to the embedded loopback service.
     private static readonly Dictionary<string, (string File, string Mime)> Assets = new()
     {
         ["/"] = ("index.html", "text/html"),

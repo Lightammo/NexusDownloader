@@ -3,7 +3,6 @@ param([ValidateRange(1025,65535)][int]$Port = 38766)
 $ErrorActionPreference = 'Stop'
 $desktop = Join-Path $PSScriptRoot 'desktop'
 $exe = Join-Path $desktop 'bin\Release\net8.0-windows\ModTrace.exe'
-$null = Get-Command node -ErrorAction Stop
 $stamp = Join-Path $desktop 'bin\Release\net8.0-windows\.built'
 $inputs = Get-ChildItem -Path "$desktop\*.cs", "$desktop\*.csproj", "$PSScriptRoot\ui\*", "$PSScriptRoot\frontend\*", "$PSScriptRoot\*.sql", "$PSScriptRoot\..\package-lock.json"
 if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $stamp) -or ($inputs | Where-Object { $_.LastWriteTime -gt (Get-Item -LiteralPath $stamp).LastWriteTime })) {

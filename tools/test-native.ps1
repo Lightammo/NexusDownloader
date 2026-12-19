@@ -1,0 +1,72 @@
+param([string]$Exe,[string]$Profile,[int]$Port=49214,[string]$Snapshot)
+$ErrorActionPreference='Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+if (!$Profile) { $Profile=Join-Path $PWD ('tmp\native-'+[Guid]::NewGuid().ToString('N')) }
+$Profile=[IO.Path]::GetFullPath($Profile)
+if (!$Profile.StartsWith((Join-Path $PWD 'tmp\'),[StringComparison]::OrdinalIgnoreCase)) {throw 'Expected isolated profile'}
+$null=New-Item -ItemType Directory -Path $Profile -Force
+if ($Snapshot) { Copy-Item -LiteralPath (Join-Path $Snapshot 'modtrace.db') -Destination (Join-Path $Profile 'modtrace.db') }
+$bridge=$Port+1
+foreach($p in $Port,$bridge){
+  $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$p)
+  try{$listener.Start()}finally{$listener.Stop()}
+}
+$start=[Diagnostics.ProcessStartInfo]::new()
+if($Exe){$start.FileName=(Resolve-Path $Exe).Path;$start.Arguments="$Port"}
+else{$start.FileName=(Get-Command dotnet.exe).Source;$start.Arguments="tmp/core-check/ModTrace.dll $Port"}
+$start.UseShellExecute=$false
+$start.CreateNoWindow=$true
+$start.WindowStyle='Hidden'
+$start.WorkingDirectory=$PWD.Path
+$config=Join-Path $Profile 'bridge.json'
+[IO.File]::WriteAllText($config,(@{downloadDir=(Join-Path $Profile 'downloads');collectionRoot=(Join-Path $Profile 'collections');idmPath=(Join-Path $Profile 'missing.exe');dryRun=$true}|ConvertTo-Json))
+$vars=@{MODTRACE_TEST='1';MODTRACE_HEADLESS='1';NEXUS_BRIDGE_DRY_RUN='1';NEXUS_BRIDGE_PORT="$bridge";MODTRACE_DATA_DIR=$Profile;MODTRACE_DB_PATH=(Join-Path $Profile 'modtrace.db');NEXUS_BRIDGE_CONFIG=$config;NEXUS_BRIDGE_COLLECTION_ROOT=(Join-Path $Profile 'collections');PATH="$env:SystemRoot\System32;$env:SystemRoot"}
+foreach($pair in $vars.GetEnumerator()){$start.EnvironmentVariables[$pair.Key]=$pair.Value}
+$process=[Diagnostics.Process]::Start($start)
+function Invoke-TestRoute($route,$data=$null,$headers=@{}) {
+  $target=if($route.StartsWith('/api/')){$Port}else{$bridge}
+  $params=@{Uri="http://127.0.0.1:$target$route";TimeoutSec=10;Headers=$headers}
+  if($null -ne $data){$params.Method='POST';$params.ContentType='application/json';$params.Body=($data|ConvertTo-Json -Depth 8 -Compress)}
+  try{$reply=Invoke-RestMethod @params}catch{throw "$route $_"}
+  if(!$reply.ok){throw "$route $($reply.error)"}
+  return $reply
+}
+$owned=$false
+try{
+  for($i=0;$i -lt 40;$i++){
+    if($process.HasExited){throw "Early exit $($process.ExitCode)"}
+    try{$status=Invoke-TestRoute '/api/status';break}catch{Start-Sleep -Milliseconds 250}
+  }
+  if($status.pid -ne $process.Id){throw 'Wrong host'}
+  $owned=$true
+  $ping=Invoke-TestRoute '/ping'
+  if($ping.pid -ne $process.Id -or !$ping.dryRun -or $ping.downloadDir -ne (Join-Path $Profile 'downloads')){throw 'Wrong profile'}
+  foreach($route in 'index','queue','tasks','visits','collections','dropzone','tasks/stats','games'){
+    $null=Invoke-TestRoute "/api/$route"
+  }
+  if($Snapshot){if($status.indexCount -lt 339){throw 'Missing data'};Write-Host "Snapshot read $($status.indexCount) rows";return}
+  $item=@{key='1:101:202';gameDomain='test';modId='101';fileId='202';uri='demo.zip'}
+  $batch=@{name='Demo';gameDomain='test';gameId=1;slug='demo';items=@($item)}
+  $null=Invoke-TestRoute '/api/queue/submit' $batch
+  $job=(Invoke-TestRoute '/api/queue').jobs[0]
+  $null=Invoke-TestRoute '/api/queue/control' @{id=$job.id;action='pause'}
+  if((Invoke-TestRoute '/api/queue').jobs[0].state -ne 'paused'){throw 'Pause failed'}
+  $null=Invoke-TestRoute '/api/queue/control' @{id=$job.id;action='resume'}
+  $lease=(Invoke-TestRoute '/api/queue/claim' @{}).job
+  $null=Invoke-TestRoute '/api/queue/result' @{id=$lease.id;lease=$lease.lease;url='https://cdn.nexusmods.com/demo.zip'}
+  if((Invoke-TestRoute '/api/queue').jobs[0].state -ne 'skipped'){throw 'Dry run failed'}
+  $null=Invoke-TestRoute '/api/collections/import' $batch
+  $null=Invoke-TestRoute '/api/visits' $item
+  $null=Invoke-TestRoute '/api/index/note-dispatched' $item
+  $null=Invoke-TestRoute '/api/index/verify' @{}
+  $null=Invoke-TestRoute '/preflight' @{items=@($item)}
+  $code=(Invoke-TestRoute '/api/pair/issue' @{}).code
+  $h=@{Origin='chrome-extension://hmbgeaflhfjfabnbllcbnicelnbamooh'}
+  $token=(Invoke-TestRoute '/api/pair/exchange' @{code=$code} $h).token
+  $h['X-ModTrace-Token']=$token
+  $null=Invoke-TestRoute '/ping' $null $h
+  $null=Invoke-TestRoute '/api/pair/revoke' @{}
+  Write-Host 'Native API checks passed'
+}finally{
+  if($owned){$null=Invoke-TestRoute '/api/exit' @{};if(!$process.WaitForExit(8000)){throw 'Exit timeout'}}
+}

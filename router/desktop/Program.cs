@@ -12,6 +12,14 @@ internal static class Program
         using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\ModTrace-{port}", out bool first);
         if (!first) { wake.Set(); return; }
         using var router = new Router(port);
+        if (Environment.GetEnvironmentVariable("MODTRACE_TEST")=="1" && Environment.GetEnvironmentVariable("MODTRACE_HEADLESS")=="1" && port!=38766)
+        {
+            using var done=new ManualResetEventSlim();
+            router.Exit += done.Set;
+            router.Connect().GetAwaiter().GetResult();
+            done.Wait(TimeSpan.FromMinutes(2));
+            return;
+        }
         using var window = new MainWindow(router, wake);
         Application.Run(window);
     }
@@ -24,7 +32,7 @@ internal sealed class MainWindow : Form
     private readonly NotifyIcon tray;
     private readonly RegisteredWaitHandle listener;
     private readonly ToolStripMenuItem pause = new("暂停监控") { Enabled = false };
-    private Process? service;
+
     private bool exiting;
 
     public MainWindow(Router router, EventWaitHandle wake)
@@ -44,7 +52,7 @@ internal sealed class MainWindow : Form
         menu.Items.Add(pause);
         menu.Opening += async (_, _) => {
             pause.Enabled = false;
-            try { pause.Checked = (await router.ReadStatus()).Paused; pause.Enabled = true; }
+            try { pause.Checked = (await router.ReadStatus())?.Paused ?? false; pause.Enabled = true; }
             catch { /* service still starting */ }
         };
         pause.Click += async (_, _) => {
@@ -77,9 +85,12 @@ internal sealed class MainWindow : Form
         Shown += async (_, _) => {
             try
             {
-                service = await router.Connect();
-                service.Exited += (_, _) => { if (!exiting) BeginInvoke(Quit); };
-                service.EnableRaisingEvents = true;
+                router.Exit += () => { if (!exiting) BeginInvoke(Quit); };
+                await router.Connect();
+#if UI_SMOKE
+                if(Environment.GetEnvironmentVariable("MODTRACE_UI_SMOKE")=="1" && router.Origin.Port!=38766)
+                    await router.Post("queue/submit",new{name="Demo",gameDomain="test",gameId=1,slug="demo",items=new[]{new{modId=1,fileId=2,uri="demo.zip"}}});
+#endif
                 view.Visible = true;
                 await view.LoadPanel(router.Origin);
                 view.Focus();
