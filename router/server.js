@@ -5,6 +5,7 @@
  * Desktop mode hosts the download adapter alongside the library API.
  */
 
+const desktopCore = require('./lib/desktop-core.js');
 const pairing = require('../router/services/pairing.js');
 const http = require('http');
 const fs = require('fs');
@@ -178,6 +179,7 @@ const server = http.createServer(async (req, res) => {
         uptimeMs: Date.now() - startTime,
         bridge: (await bridge.ping()).ok,
         bridgeMode: bridge.mode(),
+        desktopCore: desktopCore.enabled,
         adopting: adoptState.running,
         adoption: adoptState.last,
         indexCount: Number((all('SELECT COUNT(*) AS c FROM file_index')[0] || {}).c) || 0,
@@ -213,7 +215,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---- phase 1: index + dedupe -----------------------------------------
     if (req.method === 'GET' && route === '/api/index') {
-      const allRows = indexer.deduped();
+      const allRows = await desktopCore.library(all('SELECT * FROM file_index'));
       const names = fileTasks.gameNames();
       // Nexus metadata knows the display name of a domain, which the task table
       // may not (an identified row can introduce a game nobody downloaded yet).
@@ -242,7 +244,7 @@ const server = http.createServer(async (req, res) => {
         url.searchParams.get('q'),
         url.searchParams.get('collection'),
         gameParam,
-        url.searchParams.get('status')
+        url.searchParams.get('status'), allRows
       ).map((row) => {
         const metaId = core.text(row.official_mod_id) || row.mod_id;
         const meta = metadata.forIndexRow({ mod_id: metaId, game_domain: row.game_domain });
@@ -282,7 +284,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && route === '/api/games') {
       const names = fileTasks.gameNames();
-      return writeJson(res, 200, { ok: true, games: buildGames(indexer.deduped(), names) });
+      return writeJson(res, 200, { ok: true, games: buildGames(await desktopCore.library(all('SELECT * FROM file_index')), names) });
     }
 
     if (req.method === 'POST' && route === '/api/check-duplicate') {

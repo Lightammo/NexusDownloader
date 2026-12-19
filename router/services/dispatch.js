@@ -100,29 +100,20 @@ function preflight({ items, subdir }, adapter = require('../../bridge/service.js
   if (!Array.isArray(items) || items.length > 5000) throw new Error('Invalid file list');
   const names = items.map(item => item.uri || item.fileName);
   const disk = adapter.check({ names, subdir });
-  const counts = { disk: 0, ledger: 0, idm: 0, index: 0, active: 0 };
-  const statuses = Object.create(null);
+  const evidence = [];
   const clean = require('../../extension/lib/collection-utils.js').sanitizeFilename;
   for (const item of items) {
     const name = clean(item.uri || item.fileName);
     const file = disk.files[name];
     const identity = { gameDomain: text(item.gameDomain).toLowerCase(), modId: text(item.modId), fileId: text(item.fileId) };
-    let duplicate = '';
-    let detail = '';
-    if (file && file.exists) {
-      duplicate = 'disk';
-      detail = item.exactBytes && file.size !== item.exactBytes ? '同名文件大小冲突，请核对后再重下' : '目标目录已存在';
-    } else if (existingFile(identity, item.exactBytes)) {
-      duplicate = 'index';
-      detail = '本地库已确认';
-    } else if (findActive(identity, name ? path.resolve(disk.dir, name) : '')) {
-      duplicate = 'active';
-      detail = '正在处理';
-    }
-    if (duplicate) counts[duplicate]++;
-    statuses[item.key] = { duplicate, detail };
+    const diskSize = file?.exists ? file.size : null;
+    const indexed = diskSize === null && !!existingFile(identity, item.exactBytes);
+    const active = diskSize === null && !indexed && !!findActive(identity, name ? path.resolve(disk.dir, name) : '');
+    evidence.push({ key: String(item.key), diskSize, expected: Number(item.exactBytes) || 0, indexed, active });
   }
-  return { ok: true, statuses, counts, dir: disk.dir };
+  const desktop = require('../lib/desktop-core.js');
+  if (desktop.enabled) return desktop.call('preflight', evidence).then(result => ({ ...result, ok: true, dir: disk.dir }));
+  return { ...require('../lib/preflight.js')(evidence), ok: true, dir: disk.dir };
 }
 
 function findActive({gameDomain, modId, fileId}, target) {
@@ -176,7 +167,7 @@ async function dispatch(input, adapter = require('../../bridge/service.js'), job
   try {
     result = await adapter.launch(plan);
   } catch (err) {
-    finish(plan.id, 'failed');
+    if (!err.uncertain) finish(plan.id, 'failed');
     throw err;
   }
 

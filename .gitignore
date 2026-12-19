@@ -26,3 +26,6 @@ router/data/
 .workbuddy/
 router/desktop/bin/
 router/desktop/obj/
+
+tools/CoreTests/bin/
+tools/CoreTests/obj/

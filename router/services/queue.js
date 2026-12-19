@@ -126,7 +126,7 @@ async function resolve(input, now = Date.now(), engine = adapter) {
     run('UPDATE queue_clock SET strike=0,next_at=max(next_at,?)', [now + item.gap]);
     return { ok: true };
   } catch (err) {
-    setState(job.id, 'failed', err.message.slice(0, 160));
+    if (!err.uncertain) setState(job.id, 'failed', err.message.slice(0, 160));
     return { ok: false, error: err.message };
   }
 }

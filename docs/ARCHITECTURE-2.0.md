@@ -66,3 +66,5 @@ C   浏览器扩展 ── 配对后的本机接口 ──┐
 - P3 集成模式使用 schema v5 持久化队列和全局冷却。扩展从任一 www.nexusmods.com 页面领取两分钟解析租约，服务端校验租约后才接收直链。写入下发尝试时同步关联队列，进程中断后不盲目重发。独立 Bridge 与旧扩展保留原页面流程。执行 `node tools/test-queue.js` 验证。
 
 - P4 在两个现有端口共用 Host、来源和扩展操作白名单。配对码两分钟内可尝试五次，凭据只在扩展本地存储，桌面保存摘要。WebSocket 首帧认证后只发队列唤醒事件，任务仍需通过 HTTP 领取租约。未配对和断线时保留轮询。信任本机原生进程，来源检查无法防御本机恶意软件。旧端口继续服务迁移期客户端，尚未做真实浏览器迁移验收。执行 `npm ci`、`npm run typecheck`、`node tools/test-pairing.js` 和 `node tools/test-integrated.js`。
+
+- P5 第一批已接入桌面自启的核心。C# 负责 IDM 启动、下载预检决策、资源库去重排序。Node 仍负责 SQLite、队列和文件状态，独立 Bridge 或已在运行的外部服务保持原实现。通过父子进程继承的标准流传递请求，不把签名链接写入日志。下发回执超时保留任务占位。用 `dotnet run --project tools/CoreTests -c Release -- <快照目录>` 对照两套实现，测试只构造 IDM 参数。

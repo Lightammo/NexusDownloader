@@ -38,15 +38,17 @@ internal sealed class Router(int port) : IDisposable
             RedirectStandardInput = true,
             RedirectStandardError = true,
             RedirectStandardOutput = true,
+            StandardOutputEncoding = new System.Text.UTF8Encoding(false),
+            StandardInputEncoding = new System.Text.UTF8Encoding(false),
             ArgumentList = { Path.Combine(Root, "server.js"), "--desktop" },
-            Environment = { ["MODTRACE_PORT"] = port.ToString(), ["NODE_NO_WARNINGS"] = "1" }
+            Environment = { ["MODTRACE_PORT"] = port.ToString(), ["NODE_NO_WARNINGS"] = "1", ["MODTRACE_CORE_CHANNEL"] = CoreChannel.Prefix }
         };
         child = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Node.js。");
         child.ErrorDataReceived += (_, e) => {
             if (e.Data != null) lock (errors) { if (errors.Count < 12) errors.Add(e.Data); }
         };
         child.BeginErrorReadLine();
-        child.BeginOutputReadLine();
+        _ = Task.Run(() => CoreChannel.Serve(child));
         while (!child.HasExited)
         {
             await Task.Delay(200);

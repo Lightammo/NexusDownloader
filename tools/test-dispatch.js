@@ -166,3 +166,15 @@ test('paused and cancelled file tasks reject all handoffs until resumed', async 
   assert.ok((await dispatch(item, fake)).recorded);
   assert.throws(() => tasks.control({ ...item, action: 'cancel' }));
 });
+
+test('losing the desktop response keeps the attempt reserved until reconciliation', async () => {
+  const item = { ...input, modId: '888', filename: 'uncertain.zip' };
+  const lost = { prepare: adapter.prepare, launch: async () => {
+    throw Object.assign(new Error('no acknowledgement'), { uncertain: true });
+  } };
+  await assert.rejects(dispatch(item, lost), /acknowledgement/);
+  assert.equal((await dispatch(item, fake)).skipped, 'active');
+  fs.writeFileSync(path.join(cfg.collectionRoot, input.subdir, item.filename), 'landed');
+  reconcile();
+  assert.equal((await dispatch(item, fake)).skipped, 'disk');
+});

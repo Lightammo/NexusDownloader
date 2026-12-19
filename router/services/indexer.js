@@ -351,8 +351,7 @@ async function syncFromIdmHistory(force) {
  * @param {string|null} gameDomain exact game filter; null = all games
  * @param {string} status present|pending|missing (optional)
  */
-function list(query, collection, gameDomain, status) {
-  let rows = deduped();
+function list(query, collection, gameDomain, status, rows = deduped()) {
   if (gameDomain !== null && gameDomain !== undefined) {
     const game = core.text(gameDomain).toLowerCase();
     rows = rows.filter((row) => core.text(row.game_domain).toLowerCase() === game);

@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const desktopCore = require('../router/lib/desktop-core.js');
 const Collection = require('../extension/lib/collection-utils.js');
 const idmHistory = require('./idm-history.js');
 
@@ -197,6 +198,14 @@ async function launch(plan) {
     throw new Error('IDM executable not found: ' + config.idmPath);
   }
   if (plan.exists && !stage) throw new Error('Replacement requires a staging file');
+  if (desktopCore.enabled) {
+    const pid = await desktopCore.call('idm', {
+      executable: path.resolve(config.idmPath), url: parsed.toString(), directory: dir,
+      filename, silent: !!config.silent, exists: !!plan.exists, stage: stage || '', id
+    });
+    log({ event: 'spawned', id, pid, host: parsed.hostname, filename, dir, source: 'desktop' });
+    return { ok: true, id, pid, filename, dir, staged: !!stage };
+  }
   const args = [];
   if (config.silent) args.push('/n');
   args.push('/d', parsed.toString(), '/p', dir);
