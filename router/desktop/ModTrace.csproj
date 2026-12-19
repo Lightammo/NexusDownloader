@@ -8,6 +8,7 @@
     <RestoreSources>https://api.nuget.org/v3/index.json</RestoreSources>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../*.sql" LogicalName="%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.22" />
     <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />

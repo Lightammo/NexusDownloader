@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace ModTrace;
 
 // Fixed queries only. The path comes from the desktop profile, never from an IPC request.
-internal sealed class LibraryStore(string path)
+internal sealed partial class LibraryStore(string path)
 {
     static LibraryStore() => SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
 
