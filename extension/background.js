@@ -108,6 +108,8 @@ async function callBridge(pathname, body) {
     if (pathname === '/download' && data && data.ok) {
       if (data.dryRun) data.notice = '演练模式，未启动 IDM';
       else if (data.skipped === 'active') data.notice = '相同任务正在处理中，已跳过';
+      else if (data.skipped === 'paused' || data.skipped === 'cancelled') data.notice = '任务已暂停或取消，请先在桌面恢复';
+      else if (data.skipped === 'index') data.notice = '资源库已有该文件，已跳过';
       else if (data.skipped) data.notice = '目标目录已存在同名文件，已跳过';
     }
     return data;
@@ -359,6 +361,9 @@ function sameDir(a, b) {
 async function collectionCheck(input) {
   const subdir = String((input && input.subdir) || '');
   const items = Array.isArray(input && input.items) ? input.items.slice(0, MAX_CHECK_ITEMS) : [];
+  const current = await callBridge('/preflight', { subdir, items });
+  if (current && current.ok && current.statuses) return current;
+  // Fallback only for 1.x bridges.
   const useIdmHistory = !(input && input.useIdmHistory === false);
 
   const names = items
@@ -437,7 +442,7 @@ async function collectionSend(input) {
     url,
     filename,
     subdir,
-    onExisting,
+    onExisting, exactBytes: input.exactBytes,
     modId: input.modId, fileId: input.fileId, gameDomain: input.gameDomain, version: input.version,
     referrer: String((input && input.referrer) || ''),
     source: 'collection'

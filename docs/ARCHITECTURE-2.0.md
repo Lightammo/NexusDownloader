@@ -62,3 +62,4 @@ C   浏览器扩展 ── 配对后的本机接口 ──┐
 - P0 已加入在线备份和副本验证。使用 Node 24 运行 `node tools/backup-modtrace.js`，成功时在 `router/data/backups/` 下得到包含 `manifest.json` 的新目录。用 `node tools/test-snapshot.js <快照目录>` 检查完整性和各表行数。工具不会用备份覆盖原库。配置文件单独复制，备份期间请避免改设置。快照含本机路径等私有数据，禁止提交。
 - P1 已实现桌面合并启动。独立调试可运行 `node router/server.js --integrated`。不加参数保留旧 Router 行为。显式设置 `MODTRACE_BRIDGE_URL` 时使用指定的外部服务。普通下载遵循 `downloadDir`，索引仍检查旧版曾使用的合集根目录。使用 `node tools/test-integrated.js` 验证端口、生命周期、目录和冲突。
 - P2 第一批已加入 schema v3 的下发尝试、集成模式活跃请求合并、扩展结果反馈和精确目标落盘检查。原有 `file_tasks` 继续提供兼容视图。独立 Bridge 仍由扩展补报。覆盖时先保留旧文件的同目录备份，启动失败尝试还原。完整的暂存校验后替换、全部历史去重策略和暂停/取消状态仍待后续完成。测试入口为 `tools/test-dispatch.js` 和 `tools/test-extension-dispatch.js`。
+- P2 验收版本为 schema v4。独立 Bridge 与桌面使用同一下发服务，历史记录只能辅助判断，最终按磁盘、精确游戏身份及活跃尝试查重。待下发任务支持暂停、恢复、取消，已交给 IDM 的传输仍在 IDM 控制。覆盖必须有精确字节数，暂存文件连续两次检查一致后，保留旧版硬链接备份并原子改名；没有硬链接支持时拒绝覆盖。大小校验不等同内容哈希验证。

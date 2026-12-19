@@ -232,6 +232,7 @@
         fileName: text(file && file.name),
         uri: text(file && file.uri),
         version: text(file && file.version) || text(entry.version),
+        exactBytes: Number(file && file.sizeInBytes) || 0,
         sizeKb,
         sizeBytes,
         category: text(file && file.category),

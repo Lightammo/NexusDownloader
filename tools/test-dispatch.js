@@ -108,7 +108,61 @@ test('explicit replacement restores the old file on spawn failure', async () => 
   fs.mkdirSync(badExe);
   fs.writeFileSync(process.env.NEXUS_BRIDGE_CONFIG, JSON.stringify({ ...cfg, idmPath: badExe }));
   adapter.ping();
-  await assert.rejects(dispatch({ filename: 'replace.zip', url: input.url, onExisting: 'replace' }));
+  await assert.rejects(dispatch({ filename: 'replace.zip', url: input.url, onExisting: 'replace', exactBytes: 5 }));
   assert.equal(fs.readFileSync(target, 'utf8'), 'old');
   assert.deepEqual(fs.readdirSync(cfg.downloadDir), ['replace.zip']);
+});
+
+test('replacement waits for a stable, exact size and preserves a backup', async () => {
+  const transfer = require('../router/services/dispatch.js');
+  const request = { ...input, fileId: '911', filename: 'safe.zip', onExisting: 'replace', exactBytes: 6 };
+  const target = path.join(cfg.collectionRoot, input.subdir, request.filename);
+  fs.writeFileSync(target, 'old');
+  await assert.rejects(dispatch({ ...request, exactBytes: 0 }, fake), /精确/);
+  const sent = await dispatch(request, fake);
+  const { stage } = get('SELECT stage FROM download_attempts WHERE id=?', [sent.id]);
+  const now = Date.now();
+  fs.writeFileSync(stage, 'new');
+  reconcile(now);
+  await indexer.verifyAll();
+  assert.equal(indexer.find(input.modId, '911', input.gameDomain).status, 'pending');
+  assert.equal(transfer.check({ subdir: request.subdir, names: [request.filename] }).files[request.filename].exists, false);
+  fs.appendFileSync(stage, 'zip');
+  reconcile(now + 1000);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'old');
+  reconcile(now + 4000);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'newzip');
+  assert.equal(fs.readFileSync(target + '.' + sent.id + '.bak', 'utf8'), 'old');
+  assert.equal(tasks.find(input.gameDomain, '42', '911').status, 'completed');
+  assert.equal((await dispatch({ ...request, onExisting: 'skip', subdir: 'Other' }, fake)).skipped, 'index');
+  const pre = transfer.preflight({ subdir: 'Other', items: [{ ...request, key: 'a', uri: request.filename }] });
+  assert.equal(pre.statuses.a.duplicate, 'index');
+});
+
+test('oversized or concurrently changed replacement never overwrites original', async () => {
+  for (const name of ['oversize', 'changed']) {
+    const filename = name + '.zip';
+    const target = path.join(cfg.downloadDir, filename);
+    fs.writeFileSync(target, 'original');
+    const sent = await dispatch({ filename, url: input.url, exactBytes: 4, onExisting: 'replace' }, fake);
+    const { stage } = get('SELECT stage FROM download_attempts WHERE id=?', [sent.id]);
+    fs.writeFileSync(stage, name === 'oversize' ? 'invalid' : 'good');
+    reconcile();
+    if (name === 'changed') fs.writeFileSync(target, 'editing');
+    reconcile(Date.now() + 5000);
+    assert.equal(get('SELECT status FROM download_attempts WHERE id=?', [sent.id]).status, 'failed');
+    assert.equal(fs.readFileSync(target, 'utf8'), name === 'oversize' ? 'original' : 'editing');
+  }
+});
+
+test('paused and cancelled file tasks reject all handoffs until resumed', async () => {
+  const item = { ...input, modId: '777', filename: 'control.zip' };
+  await tasks.ensureFileTask(item, item.gameDomain);
+  for (const [action, state] of [['pause', 'paused'], ['cancel', 'cancelled']]) {
+    tasks.control({ ...item, action });
+    assert.equal((await dispatch(item, fake)).skipped, state);
+  }
+  tasks.control({ ...item, action: 'resume' });
+  assert.ok((await dispatch(item, fake)).recorded);
+  assert.throws(() => tasks.control({ ...item, action: 'cancel' }));
 });

@@ -41,10 +41,11 @@ function readBody(req) {
 // actions
 // ---------------------------------------------------------------------------
 
-function listen(port, { integrated = false, download = service.download } = {}) {
+function listen(port, { integrated = false, download = require('../router/services/dispatch.js').dispatch } = {}) {
   const routes = new Map([
     ['/download', download],
-    ['/check', service.check],
+    ['/preflight', body => require('../router/services/dispatch.js').preflight(body)],
+    ['/check', body => require('../router/services/dispatch.js').check(body)],
     ['/idmHistory', service.history],
     ['/openFolder', service.openFolder],
     ['/openConfig', service.openConfig]
@@ -90,6 +91,10 @@ function listen(port, { integrated = false, download = service.download } = {}) 
 }
 
 if (require.main === module) {
+  const dispatch = require('../router/services/dispatch.js');
+  setInterval(() => {
+    try { dispatch.reconcile(); } catch (err) { console.error('Transfer check:', err.message); }
+  }, 5000).unref();
   listen(Number(process.env.NEXUS_BRIDGE_PORT || 38765)).catch(err => {
     log({ event: 'bridge-error', error: err.message });
     console.error('bridge error:', err.message);

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Embedded SQLite store (schema v3).
+ * Embedded SQLite store (schema v4).
  *
  * v2 makes the game part of every resource identity. Nexus assigns mod ids
  * per game, so `(game_domain, mod_id, file_id)` is the only globally unique
@@ -18,7 +18,7 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const cfg = require('./config.js');
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 fs.mkdirSync(cfg.DATA_DIR, { recursive: true });
 
@@ -393,6 +393,12 @@ function migrate() {
 }
 
 function finishMigration() {
+  for (const name of ['stage', 'original', 'probe', 'error']) {
+    ensureColumn('download_attempts', name, "TEXT NOT NULL DEFAULT ''");
+  }
+  for (const name of ['expected', 'probed_at']) {
+    ensureColumn('download_attempts', name, 'INTEGER NOT NULL DEFAULT 0');
+  }
   // Columns added after the first v2 build, idempotent.
   ensureColumn('file_aliases', 'canonical_game_domain', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('file_index', 'official_mod_id', "TEXT NOT NULL DEFAULT ''");

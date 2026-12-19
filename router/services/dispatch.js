@@ -5,6 +5,7 @@ const path = require('node:path');
 const { db, get, run, all } = require('../db.js');
 const { text } = require('../lib/core.js');
 const { COMPLETION_MAX_AGE_MS } = require('../config.js');
+const transfer = require('./transfer.js');
 const indexer = require('./indexer.js');
 const tasks = require('./file-tasks.js');
 
@@ -42,18 +43,94 @@ function finish(id, state) {
 
 // A restart can interrupt the gap between spawn and recording its result.
 // Keep an uncertain attempt reserved until there's a file or the existing poll deadline passes.
-function reconcile() {
-  const cutoff = Date.now() - COMPLETION_MAX_AGE_MS;
-  for (const row of all("SELECT * FROM download_attempts WHERE status IN ('starting','dispatched')")) {
-    let present = false;
-    try { present = row.target && fs.statSync(row.target, { throwIfNoEntry: false })?.isFile(); }
-    catch { /* One offline drive must not prevent other downloads. */ }
-    if (present) {
-      finish(row.id, 'landed');
-    } else if (row.created_at < cutoff) {
-      finish(row.id, 'expired');
-    }
+function reconcile(now = Date.now()) {
+  const cutoff = now - COMPLETION_MAX_AGE_MS;
+  for (const attempt of all("SELECT id FROM download_attempts WHERE status IN ('starting','dispatched')")) {
+    transaction(() => {
+      const row = get("SELECT * FROM download_attempts WHERE id=? AND status IN ('starting','dispatched')", [attempt.id]);
+      if (!row) return;
+      let state;
+      try {
+        state = transfer.inspect(row, now);
+      } catch (err) {
+        if (['EBUSY','EACCES','EPERM'].includes(err.code) && row.created_at >= cutoff) return;
+        run("UPDATE download_attempts SET error=? WHERE id=?", [err.message, row.id]);
+        state = 'failed';
+      }
+      if (state.probe) {
+        run('UPDATE download_attempts SET probe=?,probed_at=? WHERE id=?', [state.probe, now, row.id]);
+        return;
+      }
+      if (state === 'waiting' && row.created_at >= cutoff) return;
+      if (state === 'waiting') state = 'expired';
+      finish(row.id, state);
+      if (!row.mod_id || !row.file_id) return;
+      if (state === 'landed') {
+        const size = fs.statSync(row.target).size;
+        const file = indexer.upsert({ gameDomain: row.game_domain, modId: row.mod_id, fileId: row.file_id,
+          filename: path.basename(row.target), path: row.target, size, status: 'present' });
+        tasks.markCompleted(file.game_domain, file.mod_id, file.file_id);
+      } else {
+        run("UPDATE file_index SET status=? WHERE game_domain=? AND mod_id=? AND file_id=? AND status='pending'",
+          [row.stage && fs.existsSync(row.target) ? 'present' : 'missing', row.game_domain, row.mod_id, row.file_id]);
+        tasks.markFailed(row.game_domain, row.mod_id, row.file_id, state === 'expired' ? '超时未落盘' : '校验失败');
+      }
+    });
   }
+}
+
+function existingFile(identity, expected = 0) {
+  if (!identity.gameDomain || !identity.modId || !identity.fileId) return null;
+  const indexed = indexer.find(identity.modId, identity.fileId, identity.gameDomain);
+  if (!indexed || indexed.game_domain !== identity.gameDomain || indexed.status !== 'present') return null;
+  const file = indexer.locateFile(indexed);
+  return file && file.size > 0 && (!expected || file.size === Number(expected)) ? file : null;
+}
+
+function check(input, adapter = require('../../bridge/service.js')) {
+  const result = adapter.check(input);
+  for (const [name, file] of Object.entries(result.files)) {
+    if (file.exists && get("SELECT id FROM download_attempts WHERE target=? COLLATE NOCASE AND status IN ('starting','dispatched') AND stage<>''",
+      [path.resolve(result.dir, name)])) result.files[name] = { exists: false, pending: true };
+  }
+  return result;
+}
+
+function preflight({ items, subdir }, adapter = require('../../bridge/service.js')) {
+  if (!Array.isArray(items) || items.length > 5000) throw new Error('Invalid file list');
+  const names = items.map(item => item.uri || item.fileName);
+  const disk = adapter.check({ names, subdir });
+  const counts = { disk: 0, ledger: 0, idm: 0, index: 0, active: 0 };
+  const statuses = Object.create(null);
+  const clean = require('../../extension/lib/collection-utils.js').sanitizeFilename;
+  for (const item of items) {
+    const name = clean(item.uri || item.fileName);
+    const file = disk.files[name];
+    const identity = { gameDomain: text(item.gameDomain).toLowerCase(), modId: text(item.modId), fileId: text(item.fileId) };
+    let duplicate = '';
+    let detail = '';
+    if (file && file.exists) {
+      duplicate = 'disk';
+      detail = item.exactBytes && file.size !== item.exactBytes ? '同名文件大小冲突，请核对后再重下' : '目标目录已存在';
+    } else if (existingFile(identity, item.exactBytes)) {
+      duplicate = 'index';
+      detail = '本地库已确认';
+    } else if (findActive(identity, name ? path.resolve(disk.dir, name) : '')) {
+      duplicate = 'active';
+      detail = '正在处理';
+    }
+    if (duplicate) counts[duplicate]++;
+    statuses[item.key] = { duplicate, detail };
+  }
+  return { ok: true, statuses, counts, dir: disk.dir };
+}
+
+function findActive({gameDomain, modId, fileId}, target) {
+  return get(
+    "SELECT id FROM download_attempts WHERE status IN ('starting','dispatched')" +
+    " AND ((? <> '' AND target = ? COLLATE NOCASE)" +
+    " OR (? <> '' AND ? <> '' AND ? <> '' AND game_domain=? AND mod_id=? AND file_id=?)) LIMIT 1",
+    [target, target, gameDomain, modId, fileId, gameDomain, modId, fileId]);
 }
 
 function reserve(plan, identity) {
@@ -61,16 +138,11 @@ function reserve(plan, identity) {
   const target = plan.targetPath ? path.resolve(plan.targetPath) : '';
   const now = Date.now();
   return transaction(() => {
-    const active = get(
-      `SELECT id FROM download_attempts WHERE status IN ('starting','dispatched')
-       AND ((? <> '' AND target = ? COLLATE NOCASE)
-         OR (? <> '' AND ? <> '' AND ? <> '' AND game_domain=? AND mod_id=? AND file_id=?))
-       LIMIT 1`,
-      [target, target, gameDomain, modId, fileId, gameDomain, modId, fileId]);
+    const active = findActive(identity, target);
     if (active) return active.id;
     run(`INSERT INTO download_attempts
-      (id,game_domain,mod_id,file_id,target,status,created_at,updated_at)
-      VALUES (?,?,?,?,?,'starting',?,?)`, [plan.id, gameDomain, modId, fileId, target, now, now]);
+      (id,game_domain,mod_id,file_id,target,status,created_at,updated_at,stage,original,expected)
+      VALUES (?,?,?,?,?,'starting',?,?,?,?,?)`, [plan.id, gameDomain, modId, fileId, target, now, now, plan.stage, plan.original, plan.expected]);
     return null;
   });
 }
@@ -83,6 +155,14 @@ async function dispatch(input, adapter = require('../../bridge/service.js')) {
     modId: text(input.modId), fileId: text(input.fileId)
   };
   reconcile();
+  if (plan.onExisting !== 'replace' && existingFile(identity, input.exactBytes)) {
+    return { ok: true, skipped: 'index', filename: plan.filename, dir: plan.dir };
+  }
+  const task = tasks.find(identity.gameDomain, identity.modId, identity.fileId);
+  if (task && ['paused', 'cancelled'].includes(task.status)) {
+    return { ok: true, skipped: task.status, filename: plan.filename, dir: plan.dir };
+  }
+  Object.assign(plan, transfer.prepare(plan, input));
   const active = reserve(plan, identity);
   if (active) return { ok: true, skipped: 'active', id: active, filename: plan.filename, dir: plan.dir };
 
@@ -110,4 +190,4 @@ async function dispatch(input, adapter = require('../../bridge/service.js')) {
   }
 }
 
-module.exports = { dispatch, noteDispatched, reconcile };
+module.exports = { check, preflight, dispatch, noteDispatched, reconcile };

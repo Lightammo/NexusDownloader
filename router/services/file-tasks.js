@@ -8,7 +8,7 @@ const core = require('../lib/core.js');
 const links = require('../lib/links.js');
 const config = require('../config.js');
 
-const STATUSES = ['queued', 'dispatched', 'completed', 'failed'];
+const STATUSES = ['queued', 'paused', 'cancelled', 'dispatched', 'completed', 'failed'];
 const PAGE_LIMIT = 1000;
 
 function taskKey(gameDomain, modId, fileId) {
@@ -155,6 +155,23 @@ function markDispatched(gameDomain, modId, fileId, options) {
   return find(game, id, file);
 }
 
+function control({ gameDomain, modId, fileId, action }) {
+  const row = find(gameDomain, modId, fileId);
+  const next = {
+    queued: { pause: 'paused', cancel: 'cancelled' },
+    paused: { resume: 'queued', cancel: 'cancelled' },
+    cancelled: { resume: 'queued' },
+    failed: { retry: 'queued' }
+  }[row?.status]?.[action];
+  if (typeof next !== 'string') throw new Error('当前状态不允许此操作，已下发的任务请在 IDM 管理');
+  const active = get("SELECT 1 FROM download_attempts WHERE game_domain=? AND mod_id=? AND file_id=? AND status IN ('starting','dispatched')",
+    [row.game_domain, row.mod_id, row.file_id]);
+  if (active) throw new Error('已下发的任务请在 IDM 管理');
+  run("UPDATE file_tasks SET status=?, updated_at=?, dispatched_at=0, last_error='' WHERE game_domain=? AND mod_id=? AND file_id=?",
+    [next, Date.now(), row.game_domain, row.mod_id, row.file_id]);
+  return { ok: true, status: next };
+}
+
 function markCompleted(gameDomain, modId, fileId, completedAt) {
   const now = Date.now();
   run(
@@ -182,7 +199,7 @@ function reconcile() {
     `UPDATE file_tasks SET status = 'completed',
             completed_at = CASE WHEN completed_at > 0 THEN completed_at ELSE ? END,
             last_error = '', updated_at = ?
-      WHERE status <> 'completed'
+      WHERE status IN ('queued','dispatched')
         AND EXISTS (SELECT 1 FROM file_index fi
                      WHERE fi.game_domain = file_tasks.game_domain
                        AND fi.mod_id = file_tasks.mod_id
@@ -342,6 +359,7 @@ function migrateLegacyTasks() {
 
 module.exports = {
   STATUSES,
+  control,
   taskKey,
   find,
   ensureFileTask,

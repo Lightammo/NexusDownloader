@@ -198,8 +198,10 @@ function candidatePaths(row, pingInfo) {
   if (row && row.status === 'pending') {
     // Collection targets live below a subfolder. An expected path is not yet a physical copy.
     const attempt = get(
-      "SELECT target FROM download_attempts WHERE game_domain=? AND mod_id=? AND file_id=? AND status IN ('dispatched','landed') ORDER BY created_at DESC LIMIT 1",
+      "SELECT target,stage,status,expected FROM download_attempts WHERE game_domain=? AND mod_id=? AND file_id=? AND status IN ('dispatched','landed') ORDER BY created_at DESC LIMIT 1",
       [row.game_domain, row.mod_id, row.file_id]);
+    if (attempt && attempt.status === 'dispatched' && (attempt.stage || attempt.expected)) return [];
+    // Legacy attempts without a known size use the exact reported destination.
     if (attempt && attempt.target) return [attempt.target];
   }
   if (!pingInfo || !row || !row.filename) return Array.from(new Set(out));

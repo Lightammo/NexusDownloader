@@ -445,6 +445,17 @@ async function loadIndex() {
   }
 }
 
+$('task-rows').addEventListener('click', async event => {
+  const button = event.target.closest('[data-control]');
+  if (!button) return;
+  const { game, mod, file, control } = button.dataset;
+  const result = await api('/api/tasks/control', { method: 'POST', body: {
+    gameDomain: game, modId: mod, fileId: file, action: control
+  } });
+  if (!result.ok) toast(result.error);
+  await loadTasks();
+});
+
 async function loadTasks() {
   const params = new URLSearchParams();
   const game = $('task-game').value;
@@ -461,7 +472,10 @@ async function loadTasks() {
         : '<span class="muted">散装</span>';
       const statusLabel = task.status === 'completed' ? '已落盘'
         : task.status === 'dispatched' ? '已交给 IDM'
-          : task.status === 'failed' ? '失败' : '待下发';
+          : ({ paused: '已暂停', cancelled: '已取消', failed: '失败' }[task.status] || '待下发');
+      const controls = { queued: ['pause', 'cancel'], paused: ['resume', 'cancel'], cancelled: ['resume'] }[task.status] || [];
+      const buttons = controls.map(action =>
+        `<button data-control="${action}" data-game="${esc(task.gameDomain)}" data-mod="${esc(task.modId)}" data-file="${esc(task.fileId)}">${{pause:'暂停',resume:'恢复',cancel:'取消'}[action]}</button>`).join('');
       const when = task.completedAt || task.dispatchedAt || task.updatedAt;
       const note = task.lastError || (task.retries ? '重试 ' + task.retries + ' 次' : '—');
       return `<tr>
@@ -472,7 +486,7 @@ async function loadTasks() {
         <td class="tags-cell">${tagHtml}</td>
         <td><span class="pill ${esc(task.status)}">${statusLabel}</span></td>
         <td>${fmtTime(when)}</td>
-        <td>${esc(note)}</td>
+        <td>${esc(note)} ${buttons}</td>
       </tr>`;
     }).join('') : '<tr><td colspan="6" class="empty">还没有文件任务。下载时扩展会自动登记。</td></tr>';
   } catch (err) {

@@ -393,6 +393,10 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'POST' && route === '/api/tasks/control') {
+      return writeJson(res, 200, fileTasks.control(await readBody(req)));
+    }
+
     if (req.method === 'POST' && route === '/api/tasks') {
       return writeJson(res, 200, await extensionSync.recordTask(await readBody(req)));
     }
@@ -519,12 +523,18 @@ const server = http.createServer(async (req, res) => {
 });
 
 // Bounded polling of specific pending files. No watcher, no full-disk scan.
+// A verified replacement must be finalized even if library monitoring is paused.
+if (process.argv.includes('--desktop') || process.argv.includes('--integrated')) {
+  setInterval(() => {
+    if (bridge.mode() !== 'integrated') return;
+    try { dispatch.reconcile(); } catch (err) { console.error('Transfer check:', err.message); }
+  }, 5000).unref();
+}
 const pollTimer = setInterval(async () => {
   const config = cfg.loadRouterConfig();
   if (config.paused) return;
   try {
     await indexer.pollPending();
-    dispatch.reconcile();
     fileTasks.reconcile();
   } catch (_) {
     /* transient bridge/network issue: try again next tick */

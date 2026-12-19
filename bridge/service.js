@@ -176,6 +176,9 @@ function prepare(input) {
   const targetPath = filename ? path.join(dir, filename) : '';
   const exists = targetPath ? fs.existsSync(targetPath) : false;
   if (exists && onExisting !== 'replace') {
+    if (input.exactBytes && fs.statSync(targetPath).size !== Number(input.exactBytes)) {
+      throw new Error('同名文件大小冲突，已保留原文件');
+    }
     log({ event: 'skip-existing', id, filename, dir, subdir: input.subdir || '' });
     return { ok: true, id, skipped: 'disk', filename, dir };
   }
@@ -188,22 +191,15 @@ function prepare(input) {
 }
 
 async function launch(plan) {
-  const { id, filename, dir, parsed, targetPath, exists, onExisting, input } = plan;
+  const { id, filename, dir, parsed, stage, input } = plan;
   if (!fs.existsSync(config.idmPath)) {
     throw new Error('IDM executable not found: ' + config.idmPath);
   }
-  let previous;
-  if (exists && onExisting === 'replace') {
-    if (!fs.lstatSync(targetPath).isFile()) throw new Error('Cannot replace a non-file');
-    previous = targetPath + '.' + id + '.bak';
-    fs.renameSync(targetPath, previous);
-    log({ event: 'replace-backup', id, filename, previous });
-  }
-
+  if (plan.exists && !stage) throw new Error('Replacement requires a staging file');
   const args = [];
   if (config.silent) args.push('/n');
   args.push('/d', parsed.toString(), '/p', dir);
-  if (filename) args.push('/f', filename);
+  if (filename) args.push('/f', stage ? path.basename(stage) : filename);
 
   let child;
   try {
@@ -215,7 +211,6 @@ async function launch(plan) {
     child.unref();
   } catch (err) {
     log({ event: 'spawn-error', id, error: err.message });
-    if (previous && !fs.existsSync(targetPath)) fs.renameSync(previous, targetPath);
     throw err;
   }
 
@@ -229,13 +224,9 @@ async function launch(plan) {
     subdir: input.subdir || '',
     source: input.source || 'bridge'
   });
-  return { ok: true, id, pid: child.pid, filename, dir, previous };
+  return { ok: true, id, pid: child.pid, filename, dir, staged: !!stage };
 }
 
-function download(input) {
-  const plan = prepare(input);
-  return plan.ok ? plan : launch(plan);
-}
 
 /** Bulk disk probe used by the panel's preflight and by the completion watcher. */
 function check(input) {
@@ -279,4 +270,4 @@ function openConfig() {
   return { ok: true, path: CONFIG_PATH };
 }
 
-module.exports = { ping, prepare, launch, download, check, history, openFolder, openConfig, log };
+module.exports = { ping, prepare, launch, check, history, openFolder, openConfig, log };

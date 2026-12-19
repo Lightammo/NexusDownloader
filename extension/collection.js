@@ -818,8 +818,8 @@
       type: 'nd:collectionCheck',
       subdir: currentSubdir(),
       items: state.items.map((item) => ({
-        key: item.key,
-        uri: item.uri,
+        key: item.key, gameDomain: state.meta.gameDomain, modId: item.modId, fileId: item.fileId,
+        exactBytes: item.exactBytes, uri: item.uri,
         fileName: item.fileName
       })),
       useIdmHistory: state.settings.collectionUseIdmHistory !== false
@@ -853,10 +853,10 @@
     render();
 
     const counts = state.duplicateCounts;
-    const duplicates = counts.disk + counts.ledger + counts.idm + (counts.index || 0);
+    const duplicates = counts.disk + counts.ledger + counts.idm + (counts.index || 0) + (counts.active || 0);
     if (duplicates > 0) {
       setBanner(
-        duplicates + ' 个同名文件已跳过：磁盘 ' + counts.disk + ' · 已下发 ' + counts.ledger + ' · IDM ' + counts.idm +
+        duplicates + ' 个重复项：处理中 ' + (counts.active || 0) + ' · 磁盘 ' + counts.disk + ' · 已下发 ' + counts.ledger + ' · IDM ' + counts.idm +
           (counts.index ? ' · 本地库 ' + counts.index : '') +
           '。点行内“重下”覆盖。',
         ''
@@ -1660,6 +1660,7 @@
           filename: item.uri || item.fileName || '',
           subdir: currentSubdir(),
           onExisting: options.onExisting,
+          exactBytes: item.exactBytes,
           key: item.key,
           fileId: item.fileId,
           gameId: item.gameId,
