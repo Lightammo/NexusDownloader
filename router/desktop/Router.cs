@@ -5,12 +5,13 @@ namespace ModTrace;
 
 internal sealed class Router(int port) : IDisposable
 {
+    public static readonly bool Packaged = File.Exists(Path.Combine(AppContext.BaseDirectory, "runtime", "node.exe"));
 #if UI_SMOKE
     public static readonly string Root = Path.GetFullPath("router");
 #else
-    public static readonly string Root = Path.GetFullPath("../../../../", AppContext.BaseDirectory);
+    public static readonly string Root = Packaged ? Path.Combine(AppContext.BaseDirectory, "router") : Path.GetFullPath("../../../../", AppContext.BaseDirectory);
 #endif
-    public static readonly string DataDir = Environment.GetEnvironmentVariable("MODTRACE_DATA_DIR") ?? Path.Combine(Root, "data");
+    public static readonly string DataDir = Environment.GetEnvironmentVariable("MODTRACE_DATA_DIR") ?? (Packaged ? Path.GetFullPath("..", AppContext.BaseDirectory) + Path.DirectorySeparatorChar + "ModTraceData" : Path.Combine(Root, "data"));
     public Uri Origin { get; } = new($"http://127.0.0.1:{port}/");
     private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
     {
@@ -34,7 +35,7 @@ internal sealed class Router(int port) : IDisposable
         catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConnectionError) { }
 
 
-        var start = new ProcessStartInfo("node")
+        var start = new ProcessStartInfo(Packaged ? Path.Combine(AppContext.BaseDirectory, "runtime", "node.exe") : "node")
         {
             WorkingDirectory = Root,
             UseShellExecute = false,
@@ -51,6 +52,20 @@ internal sealed class Router(int port) : IDisposable
             ?? Path.Combine(DataDir, "modtrace.db"));
         start.Environment["MODTRACE_DATA_DIR"] = Path.GetFullPath(DataDir);
         start.Environment["MODTRACE_DB_PATH"] = database;
+        if (Packaged)
+        {
+            Directory.CreateDirectory(DataDir);
+            var config = Path.Combine(DataDir, "bridge.json");
+            var downloads = Path.Combine(DataDir, "downloads");
+            Directory.CreateDirectory(downloads);
+            if (!File.Exists(config))
+                File.WriteAllText(config, System.Text.Json.JsonSerializer.Serialize(new {
+                    downloadDir = downloads, collectionRoot = Path.Combine(downloads, "Collections")
+                }));
+            start.Environment["NEXUS_BRIDGE_CONFIG"] = config;
+            start.Environment["NEXUS_BRIDGE_LOG"] = Path.Combine(DataDir, "bridge.log");
+            start.Environment.Remove("NEXUS_BRIDGE_COLLECTION_ROOT");
+        }
         var store = new LibraryStore(database);
         await Task.Run(store.Migrate);
         child = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Node.js。");

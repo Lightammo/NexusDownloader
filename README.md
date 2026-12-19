@@ -47,6 +47,8 @@ notepad.exe .\native-host\config.json
 
 ### 2. 启动 ModTrace
 
+[Windows x64 体验包使用说明](docs/PORTABLE.md) · 构建包时在仓库根目录先运行 `npm ci`，再运行 `.\tools\package.ps1`，输出位于 `tmp`。
+
 推荐双击 [ModTrace.cmd](ModTrace.cmd)，等待桌面窗口就绪。首次构建依赖见[打开桌面资源库](#打开桌面资源库)。默认一个 Node 进程同时提供下载与资源库接口。仅在**不使用桌面程序**时，才需要单独执行下面的第一条命令。
 
 ```powershell

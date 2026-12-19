@@ -20,7 +20,7 @@ async function port() {
 }
 
 async function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-integration-'));
+  const root = fs.mkdtempSync(path.join(process.env.MODTRACE_PACKAGE_TEST ? path.dirname(process.env.MODTRACE_PACKAGE_TEST) : os.tmpdir(), 'mt-integration-'));
   const downloadDir = path.join(root, 'loose files');
   const collectionRoot = path.join(root, 'collections');
   const config = path.join(root, 'bridge-config.json');
@@ -45,7 +45,7 @@ async function fixture(t) {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
   function start(...args) {
-    const child = spawn(process.execPath, args, { cwd: path.join(__dirname, '..'), env, windowsHide: true });
+    const child = spawn(process.execPath, args, { cwd: process.env.MODTRACE_PACKAGE_TEST || path.join(__dirname, '..'), env, windowsHide: true });
     children.push(child);
     child.log = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { child.log += data; });

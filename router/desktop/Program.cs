@@ -57,7 +57,7 @@ internal sealed class MainWindow : Form
         };
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => Quit());
-        menu.Items.Add("卸载", null, (_, _) => {
+        if (!Router.Packaged) menu.Items.Add("卸载", null, (_, _) => {
             if (MessageBox.Show("停止服务并移除启动项？本地数据和归档将保留。", "ModTrace",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Process.Start(new ProcessStartInfo("powershell.exe")

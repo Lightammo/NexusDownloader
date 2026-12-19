@@ -73,3 +73,5 @@ C   浏览器扩展 ── 配对后的本机接口 ──┐
 
 - P5 桌面在拉起子进程之前执行 v2–v5 迁移，使用 SQLite 备份 API、事务及共享 schema.sql 和 backfill.sql。v1 交由兼容导入器。仍依赖 Node 进行调度、HTTP 服务和运行时写入，未达到完全脱离 Node 的验收条件。
 - P6 合集下载队列、资源库状态筛选使用 Vue 3 和 TypeScript。Pinia 管理队列，Vite 生成本地静态文件。WebView2 只将两个指定的队列请求映射到本机接口，未启用任意宿主对象。其余原有界面保留。运行 powershell.exe -NoProfile -File tools/test-window.ps1 以独立端口和模拟数据验证窗口及暂停操作。
+
+- P7 首个 Windows x64 体验包通过 tools/package.ps1 生成。自包含 .NET，随包带 Node 24，保留 WebView2 Runtime 和 IDM 前置条件。版本目录与数据分离，安装操作仅面向当前用户。tools/test-package.ps1 -Zip <路径> 从 ZIP 解压并使用包内 Node 执行服务集成测试。尚未在干净 Windows 验证安装、升级、卸载和回退。
