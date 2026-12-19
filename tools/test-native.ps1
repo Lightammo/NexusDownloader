@@ -79,6 +79,31 @@ try{
   $h['X-ModTrace-Token']=$token
   $null=Invoke-TestRoute '/ping' $null $h
   $null=Invoke-TestRoute '/api/pair/revoke' @{}
+  if(!$ExpectedVersion){
+    $logs=Join-Path $Profile 'fixture-idm\DwnlData\test'
+    $null=New-Item -ItemType Directory -Force -Path $logs
+    [IO.File]::WriteAllText((Join-Path $logs 'test.log'),'Url https://cdn.nexusmods.com/test-archive.zip?token=PRIVATE')
+    [IO.File]::WriteAllText((Join-Path $Profile 'fixture-idm\UrlHistory.txt'),'https://cdn.nexusmods.com/history.zip?token=PRIVATE')
+    $records=(Invoke-TestRoute '/idmHistory' @{}).records
+    if($records.Count -ne 2 -or (($records|ConvertTo-Json) -match 'PRIVATE')){throw 'History mismatch'}
+    $stage=Join-Path $Profile 'fake-archive'
+    $null=New-Item -ItemType Directory -Force -Path $stage,(Join-Path $Profile 'downloads')
+    [IO.File]::WriteAllText((Join-Path $stage 'modinfo.ini'),"name=TestArchive")
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($stage,(Join-Path $Profile 'downloads\mock.zip'))
+    $expected=1
+    $seven=Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+    if(Test-Path $seven){
+      & $seven a (Join-Path $Profile 'downloads\fake.7z') (Join-Path $stage 'modinfo.ini') | Out-Null
+      if($LASTEXITCODE){throw 'Archive fixture failed'}
+      $expected++
+    }
+    $null=Invoke-TestRoute '/api/index/import-local' @{}
+    $extracted=Invoke-TestRoute '/api/meta/from-archives' @{}
+    if($extracted.enriched -ne $expected){throw "Metadata mismatch: $($extracted.enriched) of $expected"}
+    if(@((Invoke-TestRoute '/api/index').files | Where-Object {$_.mod_name -eq 'TestArchive'}).Count -ne $expected){throw 'Archive metadata not persisted'}
+    Write-Host "Archive checks passed: $expected"
+  }
   Write-Host 'Native API checks passed'
 }finally{
   if($owned){$null=Invoke-TestRoute '/api/exit' @{};if(!$process.WaitForExit(8000)){throw 'Exit timeout'}}

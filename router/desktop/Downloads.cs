@@ -59,7 +59,7 @@ internal sealed partial class Router
         Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { dir } })?.Dispose();
         return new { ok = true, dir };
     }
-    private static IEnumerable<JsonObject> History()
+    private static IEnumerable<JsonObject> RegistryHistory()
     {
         using var root = Registry.CurrentUser.OpenSubKey(@"Software\DownloadManager");
         if (root == null) yield break;
@@ -67,7 +67,7 @@ internal sealed partial class Router
         {
             using var entry = root.OpenSubKey(id);
             string Get(string key) => entry?.GetValue(key)?.ToString()?.Trim() ?? "";
-            if (!Uri.TryCreate(Get("Url0"), UriKind.Absolute, out var uri) || !uri.Host.EndsWith(".nexusmods.com") && !uri.Host.EndsWith(".nexus-cdn.com")) continue;
+            if (!Uri.TryCreate(Get("Url0"), UriKind.Absolute, out var uri) || uri.UserInfo != "" || !uri.Host.EndsWith(".nexusmods.com") && !uri.Host.EndsWith(".nexus-cdn.com")) continue;
             yield return Obj(new
             {
                 id,

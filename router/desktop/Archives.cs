@@ -37,29 +37,30 @@ internal sealed partial class Router
         if (route == "POST /api/meta/from-archives")
         {
             int scanned = 0, enriched = 0, images = 0;
-            foreach (var row in Rows("SELECT * FROM file_index WHERE status='present' AND path LIKE '%.zip'"))
+            foreach (var row in Rows("SELECT * FROM file_index WHERE status='present' AND (path LIKE '%.zip' OR path LIKE '%.rar' OR path LIKE '%.7z')"))
             {
                 try
                 {
-                    using var archive = ZipFile.OpenRead(Text(row, "path")); scanned++;
-                    var ini = archive.Entries.FirstOrDefault(e => e.Name.Equals("modinfo.ini", StringComparison.OrdinalIgnoreCase) && e.Length < 262144);
-                    if (ini == null) continue;
-                    using var reader = new StreamReader(ini.Open());
-                    var text = reader.ReadToEnd();
-                    string Field(string key) => Regex.Match(text, @"(?im)^\s*" + key + @"\s*=\s*([^\r\n]+)").Groups[1].Value.Trim();
+                    scanned++;
+                    var (text, ext, cover) = InspectArchive(Text(row, "path"));
+                    if (text == "" && cover == null) continue;
+                    string Field(string key) => Regex.Match(text, @"(?im)^[ \t]*(?:" + key + @")[ \t]*[=:][ \t]*([^\r\n]+)").Groups[1].Value.Trim();
                     enriched += Run("""
                         UPDATE file_index SET mod_name=coalesce(nullif($3,''),mod_name),author=coalesce(nullif($4,''),author),
                         version=coalesce(nullif($5,''),version) WHERE game_domain=$0 AND mod_id=$1 AND file_id=$2
-                        """, Game(row), Mod(row), FileId(row), Field("name"), Field("author"), Field("version"));
-                    var cover = archive.Entries.FirstOrDefault(e => e.Length < 4000000 && Regex.IsMatch(e.Name, @"^(cover|preview|modimage)\.(png|jpg|jpeg|webp)$", RegexOptions.IgnoreCase));
-                    if (cover == null) continue;
-                    var path = ImagePath(Identity(row), Path.GetExtension(cover.Name).ToLowerInvariant());
-                    using (var output = File.Create(path)) using (var input = cover.Open()) input.CopyTo(output);
+                        """, Game(row), Mod(row), FileId(row), Field("nameasbundle|name|mod name"), Field("author"), Field("version|mod version"));
+                    var path = "";
+                    if (cover != null)
+                    {
+                        path = ImagePath(Identity(row), ext);
+                        File.WriteAllBytes(path, cover);
+                        images++;
+                    }
                     Run("""
-                        INSERT INTO mod_meta(mod_id,game_id,game_domain,image_path) VALUES($0,$1,$2,$3)
-                        ON CONFLICT(mod_id,game_id) DO UPDATE SET image_path=$3
-                        """, Mod(row), "local-" + Game(row), Game(row), path);
-                    images++;
+                        INSERT INTO mod_meta(mod_id,game_id,game_domain,image_path,summary,game_name) VALUES($0,$1,$2,$3,$4,$5)
+                        ON CONFLICT(mod_id,game_id) DO UPDATE SET image_path=coalesce(nullif($3,''),image_path),
+                        summary=coalesce(nullif($4,''),summary),game_name=coalesce(nullif($5,''),game_name)
+                        """, Mod(row), "local-" + Game(row), Game(row), path, Field("description"), Field("game"));
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
             }

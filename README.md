@@ -193,6 +193,8 @@ dotnet build router/desktop/ModTrace.csproj -c Release -o tmp/core-check
 
 用 Node 24 执行 `node tools/backup-modtrace.js` 保存数据库和当前配置，用 `node tools/test-snapshot.js <快照目录>` 演练副本恢复。不会备份 Mod 归档。
 
+归档元数据测试通过临时 ZIP 和本机可用的 7-Zip 验证。7z 和 RAR 元数据提取依赖标准安装路径下的 7-Zip。
+
 下面的检查覆盖链接解析、合集、队列、验证处理、IDM 历史解析、文件识别和资源库模型。它们不能代替真实 Nexus 登录、IDM 下载或桌面窗口测试。
 
 ```powershell
