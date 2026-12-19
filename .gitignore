@@ -24,3 +24,5 @@ router/data/
 # editor / agent scratch
 .idea/
 .workbuddy/
+router/desktop/bin/
+router/desktop/obj/

@@ -1,4 +1,4 @@
-param([int]$Port = 38766)
+﻿param([int]$Port = 38766)
 
 $ErrorActionPreference = 'SilentlyContinue'
 $base = "http://127.0.0.1:$Port"
@@ -6,10 +6,11 @@ $base = "http://127.0.0.1:$Port"
 # Stop only our own router process. Data files are intentionally kept.
 try {
   $status = Invoke-RestMethod -Uri ($base + '/api/status') -Method Get -TimeoutSec 2
-  if ($status -and $status.pid) {
+  if ($status.product -eq 'ModTrace' -and $status.pid) {
     Invoke-RestMethod -Uri ($base + '/api/exit') -Method Post -Body '{}' -ContentType 'application/json' -TimeoutSec 2
   }
-} catch { /* router already stopped */ }
+} catch { # Router already stopped.
+}
 
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
   Where-Object { $_.CommandLine -like '*router\tray.ps1*' } |

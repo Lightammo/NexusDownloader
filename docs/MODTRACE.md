@@ -20,11 +20,12 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\router\start.ps1
-# 面板 http://127.0.0.1:38766/
+# 或双击项目根目录的 ModTrace.cmd
 ```
 
 - 数据目录：`router/data/`（DB、配置、Dropzone 状态、简介图缓存），已 gitignore。
-- 停用：托盘右键「退出」；卸载：托盘「卸载」（只移除启动项与托盘，保留数据）。
+- 桌面窗口使用 WinForms 和 WebView2，首次构建需要 .NET 8 SDK 和 NuGet。关闭窗口收起到托盘，重复启动恢复窗口。托盘右键「退出」会一并停止它启动的服务。手动启动的独立服务会保留。
+- 运行 `router/uninstall.ps1` 可停止服务并移除旧启动项，保留数据。
 - **v1→v2 迁移**：首次启动会把旧库自动升级为游戏键模型，并在同目录留 `modtrace.db.pre-v2.<时间>.bak`。
   回滚：退出 router → 删除 `modtrace.db`（含 `-wal/-shm`）→ 把备份改名为 `modtrace.db` → 重新启动。
 - 迁移只改索引/任务/标签，**不动任何源归档文件**。
@@ -105,7 +106,6 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/` `/ui/*` | 本地静态面板 |
 | GET | `/api/status` | `ok, product, version, port, pid, paused, browseTracking, bridge, panel, adopting, adoption, indexCount, taskCount` |
 | GET | `/api/events` | WebSocket 预留（不建连接） |
 | POST | `/api/pause` | `paused?: boolean` |

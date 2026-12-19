@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ModTrace router v1.0.1 - local HTTP API + local web UI + tray control.
+ * ModTrace router v1.0.1 - local HTTP API and background services.
  * This process only *calls* the existing bridge (bridge/server.js untouched).
  */
 
@@ -112,22 +112,6 @@ function readBody(req) {
   });
 }
 
-function serveUi(res, urlPath) {
-  const name = urlPath === '/' || urlPath === '/index.html' ? 'index.html' : urlPath.replace(/^\//, '');
-  const file = path.resolve(cfg.UI_DIR, name);
-  if (!file.startsWith(path.resolve(cfg.UI_DIR) + path.sep) && file !== path.resolve(cfg.UI_DIR, 'index.html')) {
-    return writeJson(res, 403, { ok: false, error: 'forbidden' });
-  }
-  const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-  try {
-    const body = fs.readFileSync(file);
-    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-    res.end(body);
-  } catch (_) {
-    writeJson(res, 404, { ok: false, error: 'not found' });
-  }
-}
-
 function buildGames(rows, names) {
   const map = new Map();
   for (const row of rows) {
@@ -167,11 +151,6 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    // ---- local web UI -----------------------------------------------------
-    if (req.method === 'GET' && (route === '/' || route.startsWith('/ui/'))) {
-      return serveUi(res, route === '/' ? '/index.html' : route.replace(/^\/ui/, ''));
-    }
-
     // cached public mod thumbnails (downloaded once, served from local disk)
     if (req.method === 'GET' && route.startsWith('/api/meta/image/')) {
       const name = route.slice('/api/meta/image/'.length);
@@ -203,7 +182,6 @@ const server = http.createServer(async (req, res) => {
         browseTracking: config.browseTracking,
         uptimeMs: Date.now() - startTime,
         bridge: (await bridge.ping()).connected,
-        panel: 'http://' + cfg.HOST + ':' + cfg.PORT + '/',
         adopting: adoptState.running,
         adoption: adoptState.last,
         indexCount: Number((all('SELECT COUNT(*) AS c FROM file_index')[0] || {}).c) || 0,
@@ -596,10 +574,11 @@ async function initialize() {
   }
 }
 
-server.on('error', (err) => {
-  process.stderr.write('router error: ' + err.message + '\n');
-  process.exit(1);
-});
+// A desktop-owned service lives exactly as long as its parent's pipe.
+if (process.argv.includes('--desktop')) {
+  process.stdin.on('end', () => process.exit(0));
+  process.stdin.resume();
+}
 
 initialize().catch((err) => {
   process.stderr.write('router init failed: ' + err.message + '\n');

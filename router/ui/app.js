@@ -122,10 +122,10 @@ async function loadStatus() {
     const el = $('status');
     el.className = 'status ' + (data.ok ? 'on' : 'off');
     el.textContent = '本地助手 ' + (data.ok ? '已连接' : '未连接') +
-      (data.paused ? ' · 已暂停监控' : '') + ' · ' + data.panel;
+      (data.paused ? ' · 已暂停监控' : '');
     if (data.version) {
       $('version').textContent = 'v' + data.version;
-      $('settings-version').textContent = '版本 ' + data.version + ' · ' + data.panel;
+      $('settings-version').textContent = '版本 ' + data.version + ' · Windows 桌面版';
     }
     $('toggle-browse').checked = !!data.browseTracking;
     $('toggle-pause').checked = !!data.paused;
@@ -193,11 +193,11 @@ function renderGames() {
     pending: Number(game.pending) || 0
   })));
 
-  $('games').innerHTML = '<span class="games-label">游戏</span>' + items.map((item) => {
+  $('games').innerHTML = '<span class="games-label">按游戏浏览</span>' + items.map((item) => {
     const active = item.gameDomain === state.gameDomain ||
       (item.gameDomain === null && state.gameDomain === null);
     const value = item.gameDomain === null ? '__all__' : (item.gameDomain === '' ? NO_GAME : item.gameDomain);
-    return `<button class="game${active ? ' active' : ''}" data-game="${esc(value)}" title="${esc(item.gameDomain || '全部游戏')}">
+    return `<button class="game${active ? ' active' : ''}" data-game="${esc(value)}" title="${esc(item.label)}">
       <span class="game-name">${esc(item.label)}</span>
       <span class="game-count">${item.total}</span>
       ${item.missing ? `<span class="game-missing" title="${item.missing} 个缺失">${item.missing}</span>` : ''}
@@ -205,28 +205,13 @@ function renderGames() {
   }).join('');
 }
 
-function renderStats(rows) {
-  const total = rows.length;
-  const present = rows.filter((row) => row.status === 'present').length;
-  const pending = rows.filter((row) => row.status === 'pending').length;
-  const missing = rows.filter((row) => row.status === 'missing').length;
-  const bytes = rows.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
-
-  $('stat-total').textContent = total;
-  $('stat-total-sub').textContent = state.gameDomain === null ? '全部游戏' : '当前游戏';
-  $('stat-present').textContent = present;
-  $('stat-present-sub').textContent = total ? Math.round((present / total) * 100) + '% 可定位' : '磁盘可定位';
-  $('stat-pending').textContent = pending + missing;
-  $('stat-pending-sub').textContent = '等待 ' + pending + ' · 缺失 ' + missing;
-  $('stat-size').textContent = fmtSize(bytes);
-  $('stat-pending').parentElement.classList.toggle('is-bad', missing > 0);
-
+function renderStatusFilters(rows) {
   for (const chip of document.querySelectorAll('#status-chips .chip')) {
     const status = chip.dataset.status;
-    const count = status === '' ? total : rows.filter((row) => row.status === status).length;
+    const count = status === '' ? rows.length : rows.filter((row) => row.status === status).length;
     chip.querySelector('b').textContent = count;
     chip.classList.toggle('active', status === state.status);
-    chip.classList.toggle('is-empty', status !== '' && count === 0);
+    chip.setAttribute('aria-pressed', String(status === state.status));
   }
 }
 
@@ -295,6 +280,7 @@ function detailHtml(row) {
           ${sizeMismatch && page ? `<button class="danger" data-act="redownload" data-page="${esc(page)}" title="本地 ${fmtSize(check.local_bytes)} / N 网 ${fmtSize(check.nexus_bytes)}">重新下载</button>` : ''}
           ${!identified ? `<button data-act="identify" data-mod="${esc(row.mod_id)}" data-file="${esc(row.file_id)}" data-game="${esc(row.gameDomain || '')}" title="按文件名/大小比对 N 网文件列表，必要时计算 MD5">识别来源</button>` : ''}
           ${page ? `<button data-act="open" data-page="${esc(page)}">在 N 网打开</button>` : ''}
+          ${row.path ? `<button class="compact-folder" data-act="folder" data-path="${esc(row.path)}">${ICON.folder} 定位文件</button>` : ''}
           <button data-act="copy-path" data-path="${esc(row.path || '')}" ${row.path ? '' : 'disabled'}>复制路径</button>
           <button data-act="copy-name" data-name="${esc(row.filename || '')}" ${row.filename ? '' : 'disabled'}>复制文件名</button>
           <button class="danger" data-act="delete" data-mod="${esc(row.mod_id)}" data-file="${esc(row.file_id)}" data-game="${esc(row.gameDomain || '')}" title="只删索引记录，不删除磁盘归档">${ICON.trash} 移除索引</button>
@@ -311,13 +297,13 @@ function rowHtml(row) {
   const page = rowPage(row);
   const gameChip = state.gameDomain === null
     ? `<span class="game-chip">${esc(row.gameName || '未识别')}</span>` : '';
-  const initial = String(row.mod_name || row.filename || '?').trim().slice(0, 2).toUpperCase();
+  const format = /\.(zip|7z|rar|tar|gz|bz2|xz)$/i.exec(row.filename || '')?.[1].toUpperCase() || 'MOD';
   // The fallback stays in the DOM so a missing/broken cover degrades to the
-  // initials instead of a broken-image icon.
+  // archive format instead of a broken-image icon.
   const thumb = row.image
     ? `<span class="thumb-wrap"><img class="thumb" src="${esc(row.image)}" alt="" loading="lazy">` +
-      `<span class="thumb-fallback" hidden>${esc(initial)}</span></span>`
-    : `<span class="thumb-fallback">${esc(initial)}</span>`;
+      `<span class="thumb-fallback" hidden>${format}</span></span>`
+    : `<span class="thumb-fallback">${format}</span>`;
   const copies = Number(row.copies) > 1
     ? `<span class="tag more copies" title="${esc((row.paths || []).join('\n'))}">${row.copies} 份</span>` : '';
   const check = row.sizeCheck;
@@ -327,10 +313,10 @@ function rowHtml(row) {
   return `<tr class="row${expanded ? ' expanded' : ''}" data-key="${esc(key)}" tabindex="0" aria-expanded="${expanded}">
     <td class="thumb-cell">${thumb}</td>
     <td class="main-cell">
-      <div class="title-line"><span class="cell-title">${esc(row.mod_name || ('Mod ' + row.mod_id))}</span>${gameChip}</div>
+      <div class="title-line"><span class="cell-title" title="${esc(row.mod_name || ('Mod ' + row.mod_id))}">${esc(row.mod_name || ('Mod ' + row.mod_id))}</span>${gameChip}</div>
       <span class="filename" title="${esc(row.filename)}">${esc(row.filename || '—')}</span>
     </td>
-    <td class="version">${esc(row.version || '—')}</td>
+    <td class="version" title="${esc(row.version)}">${esc(row.version || '—')}</td>
     <td class="size">${fmtSize(row.size)}${sizeFlag}</td>
     <td class="source-cell">${tagHtml(row.sourceCollections, 2)}${copies}</td>
     <td class="status-cell"><span class="pill ${status}">${STATUS_LABEL[status]}</span><span class="when" title="${fmtTime(row.downloaded_at)}">${fmtAgo(row.downloaded_at)}</span></td>
@@ -345,7 +331,6 @@ function rowHtml(row) {
 }
 
 const LOOSE = '__loose__';
-let collectionLabels = new Map();
 
 /**
  * Collections seen in the current game scope, with file counts. The selection
@@ -366,12 +351,11 @@ function renderCollectionFilter() {
       counts.set(tag.id, current);
     }
   }
-  if (state.collection && state.collection !== LOOSE && !counts.has(state.collection)) {
+  if (state.collection === LOOSE ? !loose : state.collection && !counts.has(state.collection)) {
     state.collection = '';
   }
   const list = Array.from(counts.values()).sort((a, b) =>
     (b.count - a.count) || String(a.name).localeCompare(String(b.name), 'zh-CN'));
-  collectionLabels = new Map(list.map((item) => [item.id, item.name]));
   const options = ['<option value="">全部来源</option>'];
   if (loose) options.push(`<option value="${LOOSE}">散装（无合集） · ${loose}</option>`);
   for (const item of list) {
@@ -401,21 +385,15 @@ function renderIndex() {
   const filtered = state.status ? query.filter((row) => row.status === state.status) : query;
   state.rows = sortRows(filtered);
 
-  renderStats(query);
+  renderStatusFilters(query);
 
   const present = query.filter((row) => row.status === 'present').length;
   $('library-title').textContent = state.gameDomain === null
     ? '全部游戏'
     : (gameLabel(state.games.find((game) => (game.gameDomain || '') === state.gameDomain) || {}) || '未识别游戏');
-  const narrowed = !!state.q || !!state.status || !!state.collection;
-  const collectionLabel = state.collection === LOOSE
-    ? '只看散装'
-    : (state.collection ? '合集「' + (collectionLabels.get(state.collection) || state.collection) + '」' : '');
-  $('library-sub').textContent = (narrowed ? state.rows.length + ' / ' + rows.length : rows.length) + ' 个文件' +
-    (state.q ? ' · 搜索「' + state.q + '」' : '') +
-    (collectionLabel ? ' · ' + collectionLabel : '') +
-    (state.status ? ' · 只看' + STATUS_LABEL[state.status] : '') +
-    (state.sort === 'name' ? ' · 按名称' : state.sort === 'size' ? ' · 按体积' : ' · 按最近入库');
+  const bytes = state.rows.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
+  $('library-sub').textContent = state.rows.length + ' 个文件' +
+    (bytes ? '　/　' + fmtSize(bytes) : '');
 
   $('index-rows').innerHTML = state.rows.length ? state.rows.map(rowHtml).join('')
     : `<tr><td colspan="7" class="empty"><strong>${state.q ? '没有匹配的 Mod' : (state.status ? '这个状态下没有文件' : (state.collection ? '这个合集下没有文件' : '还没有本地归档'))}</strong>
@@ -578,6 +556,7 @@ function closeMenu() {
 document.addEventListener('click', async (event) => {
   const tab = event.target.closest('.tab');
   if (tab) {
+    closeMenu();
     document.querySelectorAll('.tab').forEach((el) => el.classList.toggle('active', el === tab));
     document.querySelectorAll('.panel').forEach((el) => el.classList.toggle('active', el.id === 'panel-' + tab.dataset.tab));
     if (tab.dataset.tab === 'tasks') loadTasks();
@@ -698,7 +677,7 @@ document.addEventListener('click', async (event) => {
   }
 });
 
-// A cover that fails to load falls back to the initials tile.
+// A cover that fails to load falls back to the archive format.
 document.addEventListener('error', (event) => {
   const img = event.target;
   if (!img || img.tagName !== 'IMG' || !img.classList.contains('thumb')) return;
@@ -946,6 +925,7 @@ $('toggle-browse').addEventListener('change', async (event) => {
 });
 $('toggle-pause').addEventListener('change', async (event) => {
   await api('/api/pause', { method: 'POST', body: { paused: event.target.checked } });
+  await loadStatus();
   toast(event.target.checked ? '监控已暂停' : '监控已恢复');
 });
 

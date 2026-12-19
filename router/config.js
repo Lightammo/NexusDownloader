@@ -14,7 +14,6 @@ const DATA_DIR = process.env.MODTRACE_DATA_DIR
 const DB_PATH = process.env.MODTRACE_DB_PATH
   ? path.resolve(process.env.MODTRACE_DB_PATH)
   : path.join(DATA_DIR, 'modtrace.db');
-const UI_DIR = path.join(ROOT, 'ui');
 const STATE_PATH = path.join(DATA_DIR, 'dropzone-state.json');
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 
@@ -79,7 +78,6 @@ module.exports = {
   REPO_ROOT,
   DATA_DIR,
   DB_PATH,
-  UI_DIR,
   STATE_PATH,
   CONFIG_PATH,
   VERSION,

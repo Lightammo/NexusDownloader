@@ -7,130 +7,133 @@
   <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
-  <header class="topbar">
+  <aside class="sidebar">
     <div class="brand">
-      <span class="mark">MT</span>
-      <div>
-        <strong>ModTrace</strong>
-        <small>本地 Mod 资源管理器 · <span id="version">—</span></small>
-      </div>
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+        <path fill="#91a9ff" d="M1 28 11 5l6 12-4 8-2-5-4 8z"/>
+        <path fill="#d5e3ff" d="M12 28 23 5l10 23h-7l-3-9-5 9z"/>
+      </svg>
+      ModTrace
     </div>
-    <div class="status" id="status">正在连接本地助手…</div>
-  </header>
-
-  <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="index">资源库</button>
-    <button class="tab" data-tab="tasks">下载任务</button>
-    <button class="tab" data-tab="visits">看过但没下</button>
-    <button class="tab" data-tab="collections">Collection</button>
-    <button class="tab" data-tab="dropzone">Dropzone</button>
-    <button class="tab" data-tab="settings">设置</button>
-  </nav>
+    <nav id="tabs" aria-label="主导航">
+      <button class="tab active" data-tab="index"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h4v16H3zM10 4h4v16h-4zM17 5l4 14"/></svg>资源库</button>
+      <button class="tab" data-tab="tasks"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载任务</button>
+      <button class="tab" data-tab="visits"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v5h5M3 9a9 9 0 1 1 0 6M12 7v5l3 2"/></svg>浏览记录</button>
+      <button class="tab" data-tab="collections"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>合集管理</button>
+      <button class="tab" data-tab="dropzone"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7 5l9 5"/></svg>Dropzone</button>
+      <button class="tab" data-tab="settings"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h9m4 0h3M8 5h4v4H8zM13 15h4v4h-4z"/></svg>设置</button>
+    </nav>
+    <div class="games" id="games" aria-label="按游戏浏览"></div>
+    <footer><div class="status" id="status">正在连接本地助手…</div><small id="version">—</small></footer>
+  </aside>
 
   <main>
     <section class="panel active" id="panel-index">
-      <div class="library">
-        <aside class="games" id="games" aria-label="按游戏浏览"></aside>
-        <div class="library-main">
-          <div class="lib-head">
-            <div class="lib-title">
-              <h2 id="library-title">全部游戏</h2>
-              <p class="hint" id="library-sub">正在读取本地索引…</p>
-            </div>
-            <div class="lib-actions">
-              <button id="refresh-index" class="primary">同步状态</button>
-              <div class="menu-wrap">
-                <button id="more-actions" class="icon-btn more" title="更多操作" aria-haspopup="menu" aria-expanded="false">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
-                </button>
-                <div class="menu" id="more-menu" role="menu" hidden>
-                  <button role="menuitem" id="import-local">导入下载目录</button>
-                  <button role="menuitem" id="enrich-meta">从 N 网补全信息</button>
-                  <button role="menuitem" id="extract-meta">从归档提取信息</button>
-                  <button role="menuitem" id="sync-idm">同步 IDM 记录</button>
-                  <hr>
-                  <button role="menuitem" id="idm-backfill">用 IDM 记录回填编号</button>
-                  <button role="menuitem" id="identify-loose">识别散装条目</button>
-                  <button role="menuitem" id="check-size">与 N 网核对文件大小</button>
-                </div>
-              </div>
-            </div>
-          </div>
 
-          <div class="stats" id="stats">
-            <div class="stat">
-              <span class="stat-label">文件</span>
-              <strong id="stat-total">—</strong>
-              <span class="stat-sub" id="stat-total-sub">当前筛选</span>
+      <div class="lib-head">
+        <svg class="landscape" viewBox="0 0 800 132" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+              <stop stop-color="#344477"/><stop offset=".76" stop-color="#ce9ab5"/><stop offset="1" stop-color="#f4b99d"/>
+            </linearGradient>
+            <path id="pine" d="M0 0l-4 13 2-1-5 11 4-2-6 12H9L3 21l4 2-5-11 2 1z"/>
+            <g id="grove">
+              <use href="#pine" transform="translate(0 8) scale(.8)"/>
+              <use href="#pine" x="10"/><use href="#pine" transform="translate(20 12) scale(.7)"/>
+              <use href="#pine" transform="translate(29 5) scale(.9)"/>
+            </g>
+          </defs>
+          <path fill="url(#sky)" d="M0 0h800v132H0z"/>
+          <circle cx="426" cy="58" r="30" fill="#ffe7cf"/>
+          <path fill="#ffe4df" opacity=".45" d="M293 51l88-2 44 3zm142 12 62-3 58 3zM173 35l94-4 58 4z"/>
+          <path fill="#726e9e" d="M0 94l208-47 49 21 26-14 33 17 19-6 35 12 20-6 49 14 41-14 24-17 18 7 62-34 108 39 108-30v96H0z"/>
+          <path fill="#444f80" d="M0 93l175-62 29 15 19-5 34 26 23 6 48 25 47-9 42 13 91-21 29-21 14 2 46-35 11 5 27-22 36 32 129 33v57H0z"/>
+          <path fill="#aa98b9" d="M537 60l14 2 46-35 11 5 27-22-19 28-4-2-24 19 8-16-39 29zM175 31l29 15 19-5 34 26-35-15-15 3z"/>
+          <path fill="#29365c" d="M0 40l200 27 61 22 83 11 94 18 65-22 46-7 79-29 80-10 92-29v111H0z"/>
+          <g fill="#17243f">
+            <path d="M0 47l169 7 81 40 158 38H0zm469 85 100-20 55-25 176-40v85z"/>
+            <use href="#grove" x="195" y="56"/><use href="#grove" x="231" y="68"/>
+            <use href="#grove" x="267" y="79"/><use href="#grove" x="300" y="84"/>
+            <use href="#grove" x="548" y="88"/><use href="#grove" x="578" y="73"/>
+            <use href="#grove" transform="translate(611 43) scale(1.6)"/>
+            <use href="#grove" transform="translate(669 12) scale(2)"/>
+          </g>
+          <path stroke="#343656" fill="none" stroke-width="1.6" d="M345 39q5 0 8 4 2-6 10-7m-42 11q4 0 6 3 2-5 7-5m37-19q4 0 6 3 2-5 7-5"/>
+        </svg>
+        <div class="lib-title">
+          <h2 id="library-title">全部游戏</h2>
+          <p class="hint" id="library-sub">正在读取本地索引…</p>
+        </div>
+        <div class="lib-actions">
+          <button id="refresh-index" class="primary"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M4 9a8 8 0 0 1 16 1M20 15a8 8 0 0 1-16-1"/></svg>同步状态</button>
+          <div class="menu-wrap">
+            <button id="more-actions" class="icon-btn more" title="更多操作" aria-haspopup="menu" aria-expanded="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+            </button>
+            <div class="menu" id="more-menu" role="menu" hidden>
+              <button role="menuitem" id="import-local">导入下载目录</button>
+              <button role="menuitem" id="enrich-meta">从 N 网补全信息</button>
+              <button role="menuitem" id="extract-meta">从归档提取信息</button>
+              <button role="menuitem" id="sync-idm">同步 IDM 记录</button>
+              <hr>
+              <button role="menuitem" id="idm-backfill">用 IDM 记录回填编号</button>
+              <button role="menuitem" id="identify-loose">识别散装条目</button>
+              <button role="menuitem" id="check-size">与 N 网核对文件大小</button>
             </div>
-            <div class="stat">
-              <span class="stat-label">已落盘</span>
-              <strong id="stat-present">—</strong>
-              <span class="stat-sub" id="stat-present-sub">磁盘可定位</span>
-            </div>
-            <div class="stat">
-              <span class="stat-label">待处理</span>
-              <strong id="stat-pending">—</strong>
-              <span class="stat-sub" id="stat-pending-sub">等待落盘 / 缺失</span>
-            </div>
-            <div class="stat">
-              <span class="stat-label">占用空间</span>
-              <strong id="stat-size">—</strong>
-              <span class="stat-sub">归档合计</span>
-            </div>
-          </div>
-
-          <div class="toolbar index-toolbar">
-            <div class="search-box">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/></svg>
-              <input id="search" type="search" placeholder="搜索 Mod 名、文件名或 Mod ID" autocomplete="off">
-              <kbd>/</kbd>
-            </div>
-            <div class="chips" id="status-chips" role="tablist" aria-label="按状态筛选">
-              <button class="chip active" data-status="" role="tab">全部<b>0</b></button>
-              <button class="chip" data-status="present" role="tab">已落盘<b>0</b></button>
-              <button class="chip" data-status="pending" role="tab">等待落盘<b>0</b></button>
-              <button class="chip" data-status="missing" role="tab">缺失<b>0</b></button>
-            </div>
-            <label class="sort">合集
-              <select id="collection-filter" aria-label="按来源合集筛选">
-                <option value="">全部来源</option>
-              </select>
-            </label>
-            <label class="sort">排序
-              <select id="sort">
-                <option value="recent">最近入库</option>
-                <option value="name">名称</option>
-                <option value="size">体积</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="table-wrap">
-            <table class="index-table">
-              <thead>
-                <tr>
-                  <th class="col-thumb" aria-label="封面"></th>
-                  <th class="col-main">Mod</th>
-                  <th class="col-version">版本</th>
-                  <th class="col-size">大小</th>
-                  <th class="col-source">来源</th>
-                  <th class="col-status">状态</th>
-                  <th class="col-actions" aria-label="操作"></th>
-                </tr>
-              </thead>
-              <tbody id="index-rows"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="list-footer">
-            <div class="bar"><i id="index-bar"></i></div>
-            <div id="index-progress" class="progress-text">加载中…</div>
           </div>
         </div>
+      </div>
+
+      <div class="toolbar index-toolbar">
+        <div class="search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/></svg>
+          <input id="search" type="search" placeholder="搜索 Mod、文件名或 ID" autocomplete="off">
+          <kbd>/</kbd>
+        </div>
+        <label class="sort">合集
+          <select id="collection-filter" aria-label="按来源合集筛选">
+            <option value="">全部来源</option>
+          </select>
+        </label>
+        <label class="sort">排序
+          <select id="sort">
+            <option value="recent">最近入库</option>
+            <option value="name">名称</option>
+            <option value="size">体积</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="chips" id="status-chips" role="group" aria-label="按状态筛选">
+        <button class="chip active" data-status="">全部<b>0</b></button>
+        <button class="chip" data-status="present">已落盘<b>0</b></button>
+        <button class="chip" data-status="pending">等待落盘<b>0</b></button>
+        <button class="chip" data-status="missing">缺失<b>0</b></button>
+      </div>
+      <div class="table-wrap">
+        <table class="index-table">
+          <thead>
+            <tr>
+              <th class="col-thumb" aria-label="封面"></th>
+              <th class="col-main">Mod</th>
+              <th class="col-version">版本</th>
+              <th class="col-size">大小</th>
+              <th class="col-source">来源</th>
+              <th class="col-status">状态</th>
+              <th class="col-actions" aria-label="操作"></th>
+            </tr>
+          </thead>
+          <tbody id="index-rows"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="list-footer">
+        <div class="bar"><i id="index-bar"></i></div>
+        <div id="index-progress" class="progress-text">加载中…</div>
       </div>
     </section>
 
     <section class="panel" id="panel-tasks">
+      <h2>下载任务</h2>
       <div class="toolbar">
         <select id="task-game" aria-label="按游戏筛选任务"><option value="">全部游戏</option></select>
         <select id="task-status" aria-label="按状态筛选任务">
@@ -141,7 +144,7 @@
           <option value="failed">失败</option>
         </select>
         <button id="refresh-tasks">刷新任务</button>
-        <span class="hint">任务的主键是文件；Collection 只是来源标签，同一个文件不会因为属于多个 Collection 而重复下载。</span>
+        <span class="hint">同一文件归属多个合集时，只下载一次。</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -152,6 +155,7 @@
     </section>
 
     <section class="panel" id="panel-visits">
+      <h2>浏览记录</h2>
       <div class="toolbar">
         <label>时间范围 <input id="visit-from" type="datetime-local"></label>
         <span>至</span>
@@ -169,10 +173,11 @@
     </section>
 
     <section class="panel" id="panel-collections">
-      <p class="hint">Collection 现在是「来源清单 + 标签」：资源库按游戏组织，不按 Collection 分文件夹；一个文件可以属于多个 Collection，也可以不属于任何 Collection。</p>
+      <h2>合集管理</h2>
+      <p class="hint">导入 Nexus Mods 合集后，可检查缺失文件。一个文件可关联多个合集，原有目录保持不变。</p>
       <div class="toolbar">
         <input id="collection-url" type="url" placeholder="粘贴 Collection 链接，例如 https://www.nexusmods.com/games/stellarblade/collections/ftoobp/revisions/23">
-        <button id="import-collection-url">按链接导入并补全</button>
+        <button class="primary" id="import-collection-url">按链接导入并补全</button>
       </div>
       <div class="toolbar">
         <select id="collection-check-select"><option value="">请先导入 Collection</option></select>
@@ -187,9 +192,10 @@
     </section>
 
     <section class="panel" id="panel-dropzone">
+      <h2>Dropzone</h2>
       <div class="toolbar">
         <select id="dropzone-collection"><option value="">选择 Collection</option></select>
-        <button id="prepare-dropzone">准备硬链接</button>
+        <button class="primary" id="prepare-dropzone">准备硬链接</button>
         <button id="open-dropzone" class="ghost" disabled>打开目录</button>
         <button id="clean-dropzone" class="danger">清理临时目录</button>
       </div>
@@ -209,6 +215,7 @@
     </section>
 
     <section class="panel" id="panel-settings">
+      <h2>设置</h2>
       <h3>本地助手</h3>
       <label class="switch"><input type="checkbox" id="toggle-browse"> 上报浏览记录（扩展 popup 也可关闭）</label>
       <label class="switch"><input type="checkbox" id="toggle-pause"> 暂停监控（只暂停后台轮询，不影响下载）</label>
@@ -218,7 +225,7 @@
     </section>
   </main>
 
-  <div id="toast" class="toast" hidden></div>
+  <div role="status" id="toast" class="toast" hidden></div>
   <script src="/ui/app.js"></script>
 </body>
 </html>

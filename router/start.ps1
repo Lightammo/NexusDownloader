@@ -1,17 +1,18 @@
-param([int]$Port = 38766)
+param([ValidateRange(1025,65535)][int]$Port = 38766)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$routerJs = Join-Path $PSScriptRoot 'server.js'
-$trayPs1 = Join-Path $PSScriptRoot 'tray.ps1'
-
-$env:MODTRACE_PORT = [string]$Port
-$env:NODE_NO_WARNINGS = '1'
-
-$node = (Get-Command node -ErrorAction Stop).Source
-$router = Start-Process -FilePath $node -ArgumentList @($routerJs) -WorkingDirectory $root -WindowStyle Hidden -PassThru
-Start-Sleep -Milliseconds 700
-$tray = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$trayPs1`"", '-Port', [string]$Port) -WindowStyle Hidden -PassThru
-
-Write-Host "ModTrace router started (pid $($router.Id)), tray pid $($tray.Id)."
-Write-Host "Panel: http://127.0.0.1:$Port/"
+$desktop = Join-Path $PSScriptRoot 'desktop'
+$exe = Join-Path $desktop 'bin\Release\net8.0-windows\ModTrace.exe'
+$null = Get-Command node -ErrorAction Stop
+$stamp = Join-Path $desktop 'bin\Release\net8.0-windows\.built'
+$inputs = Get-ChildItem -Path "$desktop\*.cs", "$desktop\*.csproj", "$PSScriptRoot\ui\*"
+if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $stamp) -or ($inputs | Where-Object { $_.LastWriteTime -gt (Get-Item -LiteralPath $stamp).LastWriteTime })) {
+  dotnet build "$desktop\ModTrace.csproj" -c Release
+  if ($LASTEXITCODE) { throw 'ModTrace build failed.' }
+  New-Item -Path $stamp -ItemType File -Force | Out-Null
+}
+$start = New-Object System.Diagnostics.ProcessStartInfo
+$start.FileName = $exe
+$start.UseShellExecute = $false
+$start.Arguments = [string]$Port
+[System.Diagnostics.Process]::Start($start) | Out-Null
