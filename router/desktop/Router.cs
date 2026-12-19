@@ -43,12 +43,16 @@ internal sealed class Router(int port) : IDisposable
             ArgumentList = { Path.Combine(Root, "server.js"), "--desktop" },
             Environment = { ["MODTRACE_PORT"] = port.ToString(), ["NODE_NO_WARNINGS"] = "1", ["MODTRACE_CORE_CHANNEL"] = CoreChannel.Prefix }
         };
+        var database = Path.GetFullPath(Environment.GetEnvironmentVariable("MODTRACE_DB_PATH")
+            ?? Path.Combine(DataDir, "modtrace.db"));
+        start.Environment["MODTRACE_DATA_DIR"] = Path.GetFullPath(DataDir);
+        start.Environment["MODTRACE_DB_PATH"] = database;
         child = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Node.js。");
         child.ErrorDataReceived += (_, e) => {
             if (e.Data != null) lock (errors) { if (errors.Count < 12) errors.Add(e.Data); }
         };
         child.BeginErrorReadLine();
-        _ = Task.Run(() => CoreChannel.Serve(child));
+        _ = Task.Run(() => CoreChannel.Serve(child, new LibraryStore(database)));
         while (!child.HasExited)
         {
             await Task.Delay(200);

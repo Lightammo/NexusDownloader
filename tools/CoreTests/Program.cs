@@ -12,7 +12,16 @@ var start = new ProcessStartInfo("node")
     Environment = { ["MODTRACE_CORE_CHANNEL"] = CoreChannel.Prefix }
 };
 if (args.Length > 0) start.ArgumentList.Add(args[0]);
-using var child = Process.Start(start)!;
-await CoreChannel.Serve(child, test: true);
-await child.WaitForExitAsync();
-return child.ExitCode;
+var temp = Path.GetFullPath(Path.Combine("tmp", "core-" + Guid.NewGuid().ToString("N")));
+Directory.CreateDirectory(temp);
+var path = Path.Combine(temp, "modtrace.db");
+start.Environment["MODTRACE_DB_PATH"] = path;
+start.Environment["MODTRACE_DATA_DIR"] = temp;
+try
+{
+    using var child = Process.Start(start)!;
+    await CoreChannel.Serve(child, new LibraryStore(path), test: true);
+    await child.WaitForExitAsync();
+    return child.ExitCode;
+}
+finally { Directory.Delete(temp, recursive: true); }

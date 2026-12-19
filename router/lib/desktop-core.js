@@ -34,15 +34,14 @@ function call(method, input) {
   });
 }
 
-async function library(rows) {
+async function read(method, input, fallback) {
   if (enabled) {
     try {
-      const indices = await call('library', rows);
-      if (Array.isArray(indices) && indices.every(i => Number.isInteger(i) && rows[i]))
-        return indices.map(i => rows[i]);
-    } catch { /* read-only fallback */ }
+      const rows = await call(method, input);
+      if (Array.isArray(rows)) return rows;
+    } catch { /* only read operations may fall back to Node */ }
   }
-  return require('./core.js').dedupeIndex(rows);
+  return fallback();
 }
 
-module.exports = { enabled, call, library };
+module.exports = { enabled, call, read };

@@ -215,7 +215,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---- phase 1: index + dedupe -----------------------------------------
     if (req.method === 'GET' && route === '/api/index') {
-      const allRows = await desktopCore.library(all('SELECT * FROM file_index'));
+      const allRows = await desktopCore.read('index', {}, indexer.deduped);
       const names = fileTasks.gameNames();
       // Nexus metadata knows the display name of a domain, which the task table
       // may not (an identified row can introduce a game nobody downloaded yet).
@@ -284,7 +284,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && route === '/api/games') {
       const names = fileTasks.gameNames();
-      return writeJson(res, 200, { ok: true, games: buildGames(await desktopCore.library(all('SELECT * FROM file_index')), names) });
+      return writeJson(res, 200, { ok: true, games: buildGames(await desktopCore.read('index', {}, indexer.deduped), names) });
     }
 
     if (req.method === 'POST' && route === '/api/check-duplicate') {
@@ -383,10 +383,12 @@ const server = http.createServer(async (req, res) => {
       const gameParam = url.searchParams.has('game')
         ? (url.searchParams.get('game') === '_none_' ? '' : url.searchParams.get('game'))
         : undefined;
-      return writeJson(res, 200, {
-        ok: true,
-        tasks: extensionSync.listTasks({ gameDomain: gameParam, status: url.searchParams.get('status') })
-      });
+      const status = core.text(url.searchParams.get('status'));
+      const game = gameParam === undefined ? undefined : core.text(gameParam).toLowerCase();
+      if (desktopCore.enabled) fileTasks.reconcile();
+      const tasks = await desktopCore.read('tasks', { game, status: fileTasks.STATUSES.includes(status) ? status : null },
+        () => extensionSync.listTasks({ gameDomain: game, status }));
+      return writeJson(res, 200, { ok: true, tasks });
     }
 
     if (req.method === 'GET' && route === '/api/queue') return writeJson(res, 200, queue.list());
@@ -409,7 +411,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && route === '/api/tasks/stats') {
-      return writeJson(res, 200, { ok: true, games: fileTasks.statsByGame() });
+      return writeJson(res, 200, { ok: true, games: await desktopCore.read('stats', {}, fileTasks.statsByGame) });
     }
 
     if (req.method === 'POST' && route === '/api/index/verify') {
@@ -463,7 +465,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && route === '/api/visits') {
       return writeJson(res, 200, {
         ok: true,
-        visits: visits.listUndownloaded(url.searchParams.get('from'), url.searchParams.get('to'))
+        visits: await desktopCore.read('visits', {
+          from: Number(url.searchParams.get('from')) || 0,
+          to: Number(url.searchParams.get('to')) || Date.now() + 60000
+        }, () => visits.listUndownloaded(url.searchParams.get('from'), url.searchParams.get('to')))
       });
     }
 

@@ -25,16 +25,39 @@ async function main() {
   ]);
   if (process.argv[2]) {
     const { DatabaseSync } = require('node:sqlite');
-    fs.mkdirSync('tmp', { recursive: true });
-    const temp = fs.mkdtempSync(path.resolve('tmp', 'mt-parity-'));
+    const copy = process.env.MODTRACE_DB_PATH;
+    fs.copyFileSync(path.join(process.argv[2], 'modtrace.db'), copy, fs.constants.COPYFILE_EXCL);
+    const db = new DatabaseSync(copy, { readOnly: true });
     try {
-      const copy = path.join(temp, 'test.db');
-      fs.copyFileSync(path.join(process.argv[2], 'modtrace.db'), copy);
-      const db = new DatabaseSync(copy, { readOnly: true });
-      try { await compare(db.prepare('SELECT * FROM file_index').all()); }
-      finally { db.close(); }
-    } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+      const rows = db.prepare('SELECT * FROM file_index').all();
+      await compare(rows);
+      assert.deepEqual(await channel.call('index', {}), JSON.parse(JSON.stringify(dedupeIndex(rows))));
+    } finally { db.close(); }
   }
+  const store = require('../router/db.js');
+  const visits = require('../router/services/visits.js');
+  try {
+    store.db.exec('BEGIN IMMEDIATE');
+    store.db.exec("INSERT INTO visit_log(mod_id, game_domain, last_seen_at) VALUES('test', 'core-test', 101)");
+    const interval = { from: 100, to: 102 };
+    const previous = await channel.call('visits', interval);
+    assert.ok(!previous.some(v => v.game === 'core-test'));
+    store.db.exec('COMMIT');
+    const after = await channel.call('visits', interval);
+    assert.ok(after.some(v => v.game === 'core-test'));
+    assert.deepEqual(after, visits.listUndownloaded(100, 102));
+    assert.deepEqual(await channel.call('index', {}),
+      JSON.parse(JSON.stringify(dedupeIndex(store.all('SELECT * FROM file_index')))));
+    const tasks = require('../router/services/file-tasks.js');
+    store.db.exec("INSERT INTO file_tasks(game_domain,mod_id,file_id,status) VALUES('core-test','1','2','queued')");
+    store.db.exec("INSERT INTO queue_jobs(game_domain,mod_id,file_id,payload) VALUES('core-test','1','2','{}')");
+    for (const filter of [{}, { game: 'core-test' }, { game: '' }, { status: 'completed' }, { status: 'queued' }]) {
+      const expected = tasks.listTasks({ gameDomain: filter.game, status: filter.status });
+      assert.deepEqual(await channel.call('tasks', filter), expected);
+    }
+    assert.deepEqual(await channel.call('stats', {}), tasks.statsByGame());
+    console.error('SQLite reads matched before and after WAL commit');
+  } finally { store.db.close(); }
   const evidence = [
     { key: 'a', diskSize: 0, expected: 0, indexed: true, active: true },
     { key: 'b', diskSize: 1, expected: 42, indexed: false, active: false },

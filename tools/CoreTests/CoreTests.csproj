@@ -7,6 +7,8 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../router/desktop/CoreChannel.cs;../../router/desktop/Idm.cs;../../router/desktop/Library.cs;../../router/desktop/DownloadPolicy.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.22" />
+    <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
+    <Compile Include="../../router/desktop/CoreChannel.cs;../../router/desktop/Idm.cs;../../router/desktop/Library.cs;../../router/desktop/LibraryStore.cs;../../router/desktop/DownloadPolicy.cs" />
   </ItemGroup>
 </Project>
