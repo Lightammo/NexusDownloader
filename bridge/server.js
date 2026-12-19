@@ -62,7 +62,7 @@ function listen(port, { integrated = false, download = require('../router/servic
     }
     try {
       if (req.method === 'GET' && req.url === '/ping') {
-        return writeJson(res, 200, { ...service.ping(), integrated });
+        return writeJson(res, 200, { ...service.ping(), integrated, desktopQueue: integrated });
       }
       const handle = routes.get(req.url);
       if (req.method !== 'POST' || !handle) {

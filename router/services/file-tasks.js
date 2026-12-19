@@ -8,7 +8,7 @@ const core = require('../lib/core.js');
 const links = require('../lib/links.js');
 const config = require('../config.js');
 
-const STATUSES = ['queued', 'paused', 'cancelled', 'dispatched', 'completed', 'failed'];
+const STATUSES = ['queued', 'skipped', 'paused', 'cancelled', 'dispatched', 'completed', 'failed'];
 const PAGE_LIMIT = 1000;
 
 function taskKey(gameDomain, modId, fileId) {
@@ -69,7 +69,7 @@ function createFileTask(item, gameDomain, status, extra) {
  * present archive, is reused instead of creating a second task. This works the
  * same for loose downloads and for files that belong to several collections.
  */
-async function ensureFileTask(item, gameDomain, collectionId) {
+function ensureFileTask(item, gameDomain, collectionId) {
   const normalized = normalizeItem(item);
   if (!normalized.modId || !normalized.fileId) return null;
   const game = core.text(gameDomain).toLowerCase() || '';
@@ -276,7 +276,11 @@ function listTasks(filters) {
     (where.length ? ' WHERE ' + where.join(' AND ') : '') +
     ' ORDER BY updated_at DESC LIMIT ' + PAGE_LIMIT;
   const names = gameNames();
-  return all(sql, params).map((row) => toTask(row, names));
+  const managed = new Set(all("SELECT game_domain,mod_id,file_id FROM queue_jobs WHERE state NOT IN ('completed','skipped')")
+    .map(row => taskKey(row.game_domain, row.mod_id, row.file_id)));
+  return all(sql, params).map(row => ({
+    ...toTask(row, names), managed: managed.has(taskKey(row.game_domain, row.mod_id, row.file_id))
+  }));
 }
 
 function statsByGame() {

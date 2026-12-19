@@ -1121,7 +1121,36 @@
   // lifecycle
   // -------------------------------------------------------------------------
 
+  // Any open Nexus page can fulfill a short-lived lease. Ordering, cooldown and
+  // concurrency all belong to the desktop, including when several tabs poll.
+  async function resolveNext() {
+    let delay = 15000;
+    try {
+      if (!settings.enabled) return;
+      const reply = await sendMessage({ type: 'nd:queueClaim' });
+      if (!reply || !reply.ok) return;
+      const job = reply.job;
+      delay = reply.idle ? 12000 : Math.max(2000, Math.min(15000, reply.wait || 2500));
+      if (!job) return;
+      let result;
+      try {
+        result = await FL.resolveByFileId(
+          { fileId: job.fileId, gameId: job.gameId, gameDomain: job.gameDomain },
+          { modId: job.modId }
+        );
+      } catch { result = { code: 'no_link' }; }
+      await sendMessage({ type: 'nd:queueResult', body: {
+        id: job.id, lease: job.lease, url: result.url, code: result.code,
+        retryAfterSeconds: result.retryAfterSeconds
+      } });
+      if (result.code === 'challenge') show({ ok: false, text: '请完成 Nexus 验证，然后在桌面下载任务中点继续。' });
+    } finally {
+      if (chrome.runtime?.id) setTimeout(resolveNext, delay);
+    }
+  }
+
   function start() {
+    if (location.hostname === 'www.nexusmods.com' && window.top === window) resolveNext();
     window.addEventListener('click', handleDownloadClick, true);
     window.addEventListener('auxclick', handleDownloadClick, true);
     initBrowseTracking();

@@ -1378,6 +1378,27 @@
       if (!ok) return;
     }
 
+    if (ping.desktopQueue && !ping.dryRun) {
+      const reply = await send({ type: 'nd:queueSubmit', body: {
+        name: state.meta.name, slug: state.meta.slug, gameDomain: state.meta.gameDomain,
+        gameId: state.meta.gameId, revision: state.meta.revision,
+        suffix: state.settings.collectionFolderSuffix !== false, limit: maxConcurrent(),
+        gapSeconds: pacingOptions().gapSeconds,
+        items: plan.map(key => {
+          const { modId, fileId, uri, fileName, modName, exactBytes, version } = state.byKey.get(key);
+          return { modId, fileId, uri, fileName, modName, exactBytes, version, replace: replaceKeys.has(key) };
+        })
+      } });
+      if (!reply?.ok) {
+        setBanner(reply?.error || '提交结果未知，请先检查桌面下载任务。', 'bad');
+        return;
+      }
+      for (const key of plan) state.selected.delete(key);
+      renderList();
+      updateSelectionUi();
+      setBanner('桌面队列已接收 ' + reply.added + ' 项，合并 ' + reply.merged + ' 项。保留任一 Nexus 页面即可解析，进度见桌面下载任务。', 'good');
+      return;
+    }
     const subdir = currentSubdir();
     state.taskId = '';
     syncTaskToRouter('collection', plan, 'queued', 0);

@@ -79,6 +79,15 @@ test('desktop owns both ports, uses configured paths and closes both listeners o
   const child = start('router/server.js', '--desktop');
   const status = await ready(child);
   assert.equal(status.bridgeMode, 'integrated');
+  const queue = await request('/api/queue/submit', {
+    gameDomain: 'skyrim', gameId: '1', name: 'Queue', slug: 'queue',
+    items: [{ modId: '21', fileId: '30', uri: 'queue.zip' }]
+  });
+  assert.equal(queue.added, 1);
+  const { job } = await request('/api/queue/claim', {});
+  assert.ok(job.lease);
+  assert.equal((await request('/api/queue/result', { ...job, url: 'https://cdn.nexusmods.com/queue.zip' })).ok, true);
+  assert.equal((await request('/api/queue')).jobs[0].state, 'skipped');
   assert.equal(status.bridge, true);
   assert.equal((await request('/ping')).pid, child.pid);
   const item = { gameDomain: 'skyrim', modId: '1', fileId: '2', url: 'https://cdn.nexusmods.com/sample.zip?token=PRIVATE', filename: 'sample.zip' };
@@ -94,11 +103,11 @@ test('desktop owns both ports, uses configured paths and closes both listeners o
   fs.writeFileSync(existing, 'fixture');
   assert.equal((await request('/check', { names: [item.filename] })).files[item.filename].size, 7);
   assert.equal((await request('/download', item)).skipped, 'disk');
-  assert.equal((await request('/api/status')).taskCount, 0);
+  assert.equal((await request('/api/status')).taskCount, 1);
   const legacy = { gameDomain: 'test', modId: '123', fileId: '99', filename: 'pending.zip' };
   assert.ok((await request('/api/index/note-dispatched', legacy)).ok);
   await request('/api/index/verify', {});
-  assert.equal((await request('/api/status')).taskCount, 1);
+  assert.equal((await request('/api/status')).taskCount, 2);
   assert.equal(fs.readFileSync(existing, 'utf8'), 'fixture');
   child.stdin.end();
   assert.equal((await child.done)[0], 0);

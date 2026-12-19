@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Embedded SQLite store (schema v4).
+ * Embedded SQLite store (schema v5).
  *
  * v2 makes the game part of every resource identity. Nexus assigns mod ids
  * per game, so `(game_domain, mod_id, file_id)` is the only globally unique
@@ -18,7 +18,7 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const cfg = require('./config.js');
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 fs.mkdirSync(cfg.DATA_DIR, { recursive: true });
 
@@ -31,6 +31,29 @@ db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA busy_timeout = 3000');
 
 const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS queue_jobs (
+    id INTEGER PRIMARY KEY,
+    game_domain TEXT NOT NULL,
+    mod_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued',
+    lease TEXT NOT NULL DEFAULT '',
+    until_ms INTEGER NOT NULL DEFAULT 0,
+    retries INTEGER NOT NULL DEFAULT 0,
+    attempt_id TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    UNIQUE(game_domain,mod_id,file_id)
+  );
+  CREATE INDEX IF NOT EXISTS queue_by_state ON queue_jobs(state,until_ms);
+  CREATE TABLE IF NOT EXISTS queue_clock (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    next_at INTEGER NOT NULL DEFAULT 0,
+    cooldown INTEGER NOT NULL DEFAULT 0,
+    strike INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT OR IGNORE INTO queue_clock(singleton) VALUES (1);
+
   -- Per-handoff history also covers manual downloads with no Nexus identity.
   -- Never persist a signed link, browser token or IDM command in this table.
   CREATE TABLE IF NOT EXISTS download_attempts (

@@ -63,3 +63,4 @@ C   浏览器扩展 ── 配对后的本机接口 ──┐
 - P1 已实现桌面合并启动。独立调试可运行 `node router/server.js --integrated`。不加参数保留旧 Router 行为。显式设置 `MODTRACE_BRIDGE_URL` 时使用指定的外部服务。普通下载遵循 `downloadDir`，索引仍检查旧版曾使用的合集根目录。使用 `node tools/test-integrated.js` 验证端口、生命周期、目录和冲突。
 - P2 第一批已加入 schema v3 的下发尝试、集成模式活跃请求合并、扩展结果反馈和精确目标落盘检查。原有 `file_tasks` 继续提供兼容视图。独立 Bridge 仍由扩展补报。覆盖时先保留旧文件的同目录备份，启动失败尝试还原。完整的暂存校验后替换、全部历史去重策略和暂停/取消状态仍待后续完成。测试入口为 `tools/test-dispatch.js` 和 `tools/test-extension-dispatch.js`。
 - P2 验收版本为 schema v4。独立 Bridge 与桌面使用同一下发服务，历史记录只能辅助判断，最终按磁盘、精确游戏身份及活跃尝试查重。待下发任务支持暂停、恢复、取消，已交给 IDM 的传输仍在 IDM 控制。覆盖必须有精确字节数，暂存文件连续两次检查一致后，保留旧版硬链接备份并原子改名；没有硬链接支持时拒绝覆盖。大小校验不等同内容哈希验证。
+- P3 集成模式使用 schema v5 持久化队列和全局冷却。扩展从任一 www.nexusmods.com 页面领取两分钟解析租约，服务端校验租约后才接收直链。写入下发尝试时同步关联队列，进程中断后不盲目重发。独立 Bridge 与旧扩展保留原页面流程。执行 `node tools/test-queue.js` 验证。

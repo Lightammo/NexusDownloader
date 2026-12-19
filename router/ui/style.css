@@ -367,3 +367,9 @@ code { background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+#queue-box { margin-bottom: 22px; }
+#queue-box .table-wrap { max-height: 32vh; }
+#queue-box .hint { margin: 8px 0; }
+#queue-rows td:last-child { white-space: nowrap; }
+#queue-rows button { margin-right: 6px; }

@@ -836,6 +836,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     // collections
     // -----------------------------------------------------------------------
 
+    case 'nd:queueSubmit':
+    case 'nd:queueClaim':
+    case 'nd:queueResult': {
+      const route = { 'nd:queueSubmit': 'submit', 'nd:queueClaim': 'claim', 'nd:queueResult': 'result' }[message.type];
+      callRouter('/api/queue/' + route, message.body || {}, 12000)
+        .then(res => sendResponse(res.data || { ok: false, offline: true }));
+      return true;
+    }
+
     case 'nd:collectionResolve':
       fetchCollectionRevision(message)
         .then(sendResponse)

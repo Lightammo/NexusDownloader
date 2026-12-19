@@ -133,7 +133,7 @@ function findActive({gameDomain, modId, fileId}, target) {
     [target, target, gameDomain, modId, fileId, gameDomain, modId, fileId]);
 }
 
-function reserve(plan, identity) {
+function reserve(plan, identity, job) {
   const { gameDomain, modId, fileId } = identity;
   const target = plan.targetPath ? path.resolve(plan.targetPath) : '';
   const now = Date.now();
@@ -143,11 +143,17 @@ function reserve(plan, identity) {
     run(`INSERT INTO download_attempts
       (id,game_domain,mod_id,file_id,target,status,created_at,updated_at,stage,original,expected)
       VALUES (?,?,?,?,?,'starting',?,?,?,?,?)`, [plan.id, gameDomain, modId, fileId, target, now, now, plan.stage, plan.original, plan.expected]);
+    // The lease and attempt must be committed together before starting IDM.
+    if (job) {
+      const claimed = run("UPDATE queue_jobs SET state='sent',attempt_id=?,lease='' WHERE id=? AND state='resolving' AND lease=?",
+        [plan.id, job.id, job.lease]);
+      if (!claimed.changes) throw new Error('Expired queue lease');
+    }
     return null;
   });
 }
 
-async function dispatch(input, adapter = require('../../bridge/service.js')) {
+async function dispatch(input, adapter = require('../../bridge/service.js'), job = null) {
   const plan = adapter.prepare(input);
   if (plan.ok) return plan; // dry run or existing file
   const identity = {
@@ -163,7 +169,7 @@ async function dispatch(input, adapter = require('../../bridge/service.js')) {
     return { ok: true, skipped: task.status, filename: plan.filename, dir: plan.dir };
   }
   Object.assign(plan, transfer.prepare(plan, input));
-  const active = reserve(plan, identity);
+  const active = reserve(plan, identity, job);
   if (active) return { ok: true, skipped: 'active', id: active, filename: plan.filename, dir: plan.dir };
 
   let result;
@@ -190,4 +196,4 @@ async function dispatch(input, adapter = require('../../bridge/service.js')) {
   }
 }
 
-module.exports = { check, preflight, dispatch, noteDispatched, reconcile };
+module.exports = { transaction, check, preflight, dispatch, noteDispatched, reconcile };

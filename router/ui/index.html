@@ -134,11 +134,20 @@
 
     <section class="panel" id="panel-tasks">
       <h2>下载任务</h2>
+      <section id="queue-box" hidden>
+        <div class="toolbar"><strong>合集队列</strong><span id="queue-summary" class="hint"></span></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>文件</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="queue-rows"></tbody>
+        </table></div>
+        <p class="hint">保留任一 Nexus Mods 页面以获取下载链接。已下发的传输请在 IDM 管理。</p>
+      </section>
       <div class="toolbar">
         <select id="task-game" aria-label="按游戏筛选任务"><option value="">全部游戏</option></select>
         <select id="task-status" aria-label="按状态筛选任务">
           <option value="">全部任务</option>
           <option value="queued">待下发</option>
+          <option value="skipped">已跳过</option>
           <option value="paused">已暂停</option>
           <option value="cancelled">已取消</option>
           <option value="dispatched">已交给 IDM</option>

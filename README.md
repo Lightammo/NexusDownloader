@@ -70,8 +70,8 @@ Invoke-RestMethod http://127.0.0.1:38765/ping
 ## 批量下载合集
 
 1. 打开 Nexus Collection 页面，等待扩展读取当前修订版的文件清单。先核对面板显示的目录，再勾选文件，点击「下载选中」。
-2. **保留合集标签页，直到队列下发完毕。** 队列由页面脚本驱动。默认小文件优先、下发间隔 5 秒、并发 2 个。并发限制作用于已下发且还没检测到落盘的文件，与 IDM 的分段连接数无关。
-3. 遇到限流时等待冷却。遇到人机验证时在 Nexus 页面手动完成。若队列已停止，点「重试失败」，再点「下载选中」。重新打开页面时检查恢复的进度和剩余勾选项。
+2. **集成模式会把队列交给桌面程序。** 可以关闭原合集页。保留任一启用了扩展的 www.nexusmods.com 页面，桌面会按需请求直链。没有页面时保留任务，重新打开 Nexus 后继续。独立 Bridge 或旧扩展仍需保留合集页。
+3. 在桌面「下载任务」查看合集队列、暂停、取消或重试。验证任务请先打开 Nexus 完成验证，再点「继续」。限流冷却、待处理文件与下发记录会跨重启保留。默认间隔 5 秒、并发 2 个。
 4. 到 `collectionRoot\<合集名 [slug]>\` 检查归档。暂停队列会暂停后续下发，已经交给 IDM 的任务在 IDM 中管理。
 
 **为什么有些项目会被跳过？** 新版统一检查目标目录、已确认的同游戏本地副本、相同身份或目标的活跃任务。只有历史记录或扩展台账时允许重试。旧版 Bridge 仍使用兼容检查逻辑。
@@ -136,7 +136,7 @@ Nexus 页面 → 浏览器扩展 ── POST /download ──→ Bridge (38765) 
 | Router | [server.js](router/server.js) · [services](router/services/) · [db.js](router/db.js) | 提供资源库 API、索引归档、核对任务状态、维护 SQLite 数据。[适配器](router/lib/bridge-client.js) 默认直接调用 [下载服务](bridge/service.js)，外部模式走 HTTP |
 | 桌面程序 | [desktop](router/desktop/) · [ui](router/ui/) | 管理窗口、托盘、单实例唤起和 Router 生命周期，加载本地 HTML、CSS 和 JavaScript |
 
-在集成模式，桌面核心按同一目标路径或完整的游戏域、Mod ID、File ID 合并活跃下发请求。没有 Nexus 身份的手动直链仅记录下发尝试。重启后下发结果不确定时，先等待文件出现或两小时超时。合集队列本身仍在浏览器中。
+在集成模式，桌面核心按同一目标路径或完整的游戏域、Mod ID、File ID 合并活跃下发请求。没有 Nexus 身份的手动直链仅记录下发尝试。重启后下发结果不确定时，先等待文件出现或两小时超时。升级后请重新加载扩展并刷新已打开的 Nexus 页面。
 
 扩展默认使用固定的 `127.0.0.1:38765` 和 `127.0.0.1:38766`。如果只修改服务端口，扩展不会自动发现新地址。两个接口目前均无鉴权，请保持仅本机访问，不要转发到局域网或公网。保留域名白名单和 `allowAnyHost: false`，日常使用请关闭扩展里的「拦截所有站内下载」调试选项。
 
@@ -186,7 +186,7 @@ Invoke-RestMethod http://127.0.0.1:38766/api/status
 下面的检查覆盖链接解析、合集、队列、验证处理、IDM 历史解析、文件识别和资源库模型。它们不能代替真实 Nexus 登录、IDM 下载或桌面窗口测试。
 
 ```powershell
-foreach ($test in 'nexus-utils','collection-utils','queue-pacing','challenge-utils','idm-history','identity','modtrace','router-model','integrated','dispatch','extension-dispatch') {
+foreach ($test in 'nexus-utils','collection-utils','queue-pacing','challenge-utils','idm-history','identity','modtrace','router-model','integrated','dispatch','extension-dispatch','queue') {
     node ".\tools\test-$test.js"
     if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
 }

@@ -21,6 +21,7 @@ const dropzone = require('./services/dropzone.js');
 const metadata = require('./services/metadata.js');
 const archiveMeta = require('./services/archive-meta.js');
 const extensionSync = require('./services/extension-sync.js');
+const queue = require('./services/queue.js');
 const dispatch = require('./services/dispatch.js');
 const fileTasks = require('./services/file-tasks.js');
 const identity = require('./services/identity.js');
@@ -141,6 +142,11 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const route = url.pathname;
 
+  if (route.startsWith('/api/queue') && req.headers.origin &&
+      !/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin) &&
+      req.headers.origin !== 'http://' + cfg.HOST + ':' + cfg.PORT) {
+    return writeJson(res, 403, { ok: false, error: 'Origin not allowed' });
+  }
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
@@ -393,6 +399,15 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'GET' && route === '/api/queue') return writeJson(res, 200, queue.list());
+    if (req.method === 'POST' && route.startsWith('/api/queue/')) {
+      const handle = new Map([
+        ['/api/queue/submit', queue.enqueue], ['/api/queue/claim', () => queue.claim()],
+        ['/api/queue/result', queue.resolve], ['/api/queue/control', queue.control]
+      ]).get(route);
+      if (!handle || bridge.mode() !== 'integrated') return writeJson(res, 409, { ok: false, error: '需要集成模式' });
+      return writeJson(res, 200, await handle(await readBody(req)));
+    }
     if (req.method === 'POST' && route === '/api/tasks/control') {
       return writeJson(res, 200, fileTasks.control(await readBody(req)));
     }
