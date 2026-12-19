@@ -1,4 +1,4 @@
-param([string]$Exe,[string]$Profile,[int]$Port=49214,[string]$Snapshot)
+param([string]$Exe,[string]$Profile,[int]$Port=49214,[string]$Snapshot,[switch]$Existing,[string]$ExpectedVersion)
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 if (!$Profile) { $Profile=Join-Path $PWD ('tmp\native-'+[Guid]::NewGuid().ToString('N')) }
@@ -19,9 +19,14 @@ $start.CreateNoWindow=$true
 $start.WindowStyle='Hidden'
 $start.WorkingDirectory=$PWD.Path
 $config=Join-Path $Profile 'bridge.json'
-[IO.File]::WriteAllText($config,(@{downloadDir=(Join-Path $Profile 'downloads');collectionRoot=(Join-Path $Profile 'collections');idmPath=(Join-Path $Profile 'missing.exe');dryRun=$true}|ConvertTo-Json))
+if(!$Existing){[IO.File]::WriteAllText($config,(@{downloadDir=(Join-Path $Profile 'downloads');collectionRoot=(Join-Path $Profile 'collections');idmPath=(Join-Path $Profile 'missing.exe');dryRun=$true}|ConvertTo-Json))}
 $vars=@{MODTRACE_TEST='1';MODTRACE_HEADLESS='1';NEXUS_BRIDGE_DRY_RUN='1';NEXUS_BRIDGE_PORT="$bridge";MODTRACE_DATA_DIR=$Profile;MODTRACE_DB_PATH=(Join-Path $Profile 'modtrace.db');NEXUS_BRIDGE_CONFIG=$config;NEXUS_BRIDGE_COLLECTION_ROOT=(Join-Path $Profile 'collections');PATH="$env:SystemRoot\System32;$env:SystemRoot"}
 foreach($pair in $vars.GetEnumerator()){$start.EnvironmentVariables[$pair.Key]=$pair.Value}
+if($ExpectedVersion){
+  foreach($key in 'MODTRACE_DATA_DIR','MODTRACE_DB_PATH','NEXUS_BRIDGE_CONFIG','NEXUS_BRIDGE_COLLECTION_ROOT'){
+    $start.EnvironmentVariables.Remove($key)
+  }
+}
 $process=[Diagnostics.Process]::Start($start)
 function Invoke-TestRoute($route,$data=$null,$headers=@{}) {
   $target=if($route.StartsWith('/api/')){$Port}else{$bridge}
@@ -44,6 +49,12 @@ try{
   foreach($route in 'index','queue','tasks','visits','collections','dropzone','tasks/stats','games'){
     $null=Invoke-TestRoute "/api/$route"
   }
+  if($ExpectedVersion -and $status.version -ne $ExpectedVersion){throw "Wrong version: $($status.version)"}
+  if($Existing){
+    if(!$status.paused -or $status.indexCount -ne 1 -or $status.taskCount -ne 1 -or (Invoke-TestRoute '/api/queue').jobs[0].state -ne 'skipped'){throw 'Existing data missing'}
+    Write-Host "Verified $($status.version) with persisted index, queue and tasks"
+    return
+  }
   if($Snapshot){if($status.indexCount -lt 339){throw 'Missing data'};Write-Host "Snapshot read $($status.indexCount) rows";return}
   $item=@{key='1:101:202';gameDomain='test';modId='101';fileId='202';uri='demo.zip'}
   $batch=@{name='Demo';gameDomain='test';gameId=1;slug='demo';items=@($item)}
@@ -57,6 +68,8 @@ try{
   if((Invoke-TestRoute '/api/queue').jobs[0].state -ne 'skipped'){throw 'Dry run failed'}
   $null=Invoke-TestRoute '/api/collections/import' $batch
   $null=Invoke-TestRoute '/api/visits' $item
+  $null=Invoke-TestRoute '/api/pause' @{paused=$true}
+  if(!(Invoke-TestRoute '/api/status').paused){throw 'Pause flag missing'}
   $null=Invoke-TestRoute '/api/index/note-dispatched' $item
   $null=Invoke-TestRoute '/api/index/verify' @{}
   $null=Invoke-TestRoute '/preflight' @{items=@($item)}

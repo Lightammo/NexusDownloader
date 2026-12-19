@@ -12,9 +12,9 @@ internal static class Program
         using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\ModTrace-{port}", out bool first);
         if (!first) { wake.Set(); return; }
         using var router = new Router(port);
-        if (Environment.GetEnvironmentVariable("MODTRACE_TEST")=="1" && Environment.GetEnvironmentVariable("MODTRACE_HEADLESS")=="1" && port!=38766)
+        if (Environment.GetEnvironmentVariable("MODTRACE_TEST") == "1" && Environment.GetEnvironmentVariable("MODTRACE_HEADLESS") == "1" && port != 38766)
         {
-            using var done=new ManualResetEventSlim();
+            using var done = new ManualResetEventSlim();
             router.Exit += done.Set;
             router.Connect().GetAwaiter().GetResult();
             done.Wait(TimeSpan.FromMinutes(2));
@@ -45,17 +45,23 @@ internal sealed class MainWindow : Form
         using var bitmap = new Bitmap(Path.Combine(AppContext.BaseDirectory, "icon.png"));
         Icon = Icon.FromHandle(bitmap.GetHicon());
         Controls.Add(view);
-        Controls.Add(new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
-            Text = "正在连接本地资源库…\n首次启动需要索引已有归档。" });
+        Controls.Add(new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Text = "正在连接本地资源库…\n首次启动需要索引已有归档。"
+        });
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开资源库", null, (_, _) => Restore());
         menu.Items.Add(pause);
-        menu.Opening += async (_, _) => {
+        menu.Opening += async (_, _) =>
+        {
             pause.Enabled = false;
             try { pause.Checked = (await router.ReadStatus())?.Paused ?? false; pause.Enabled = true; }
             catch { /* service still starting */ }
         };
-        pause.Click += async (_, _) => {
+        pause.Click += async (_, _) =>
+        {
             try
             {
                 await router.Post("pause", new { paused = !pause.Checked });
@@ -65,12 +71,14 @@ internal sealed class MainWindow : Form
         };
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => Quit());
-        if (!Router.Packaged) menu.Items.Add("卸载", null, (_, _) => {
+        if (!Router.Packaged) menu.Items.Add("卸载", null, (_, _) =>
+        {
             if (MessageBox.Show("停止服务并移除启动项？本地数据和归档将保留。", "ModTrace",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Process.Start(new ProcessStartInfo("powershell.exe")
             {
-                UseShellExecute = false, CreateNoWindow = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
                 ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                     Path.Combine(Router.Root, "uninstall.ps1"), "-Port", router.Origin.Port.ToString() }
             });
@@ -79,10 +87,12 @@ internal sealed class MainWindow : Form
         tray = new NotifyIcon { Icon = Icon, Text = Text, ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Restore(); };
         _ = Handle;
-        listener = ThreadPool.RegisterWaitForSingleObject(wake, (_, _) => {
+        listener = ThreadPool.RegisterWaitForSingleObject(wake, (_, _) =>
+        {
             if (!exiting) BeginInvoke(Restore);
         }, null, Timeout.Infinite, false);
-        Shown += async (_, _) => {
+        Shown += async (_, _) =>
+        {
             try
             {
                 router.Exit += () => { if (!exiting) BeginInvoke(Quit); };
