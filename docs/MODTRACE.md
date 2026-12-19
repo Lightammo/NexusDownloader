@@ -1,6 +1,6 @@
 # ModTrace Router 1.0.1（本地 Mod 资源管理器）
 
-面向 Windows 的本地 Mod 资源管理器。分支：`feature/modtrace-1.0.0`。
+面向 Windows 的本地 Mod 资源管理器。2.0 迁移进度见 [重构计划](ARCHITECTURE-2.0.md)。
 
 **核心组织方式**
 
@@ -10,7 +10,7 @@
 
 **边界（硬性）**
 
-- `bridge/server.js`、`bridge/idm-history.js`、`extension/lib/collection-utils.js`：只读调用，未修改。
+- 默认由桌面启动同一 Node 进程的下载和索引模块。独立 Bridge 仍可兼容。
 - 不实现下载加速 / 绕过限制 / Vortex 静默导入；不读 Vortex 目录；不做全盘扫描或文件系统 watcher；不上传任何数据。
 - Router 只监听 `127.0.0.1:38766`，数据写入 `router/data/modtrace.db`（SQLite）。
 

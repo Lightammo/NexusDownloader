@@ -4,9 +4,9 @@
 
 | 你想做什么 | 需要运行什么 | 从哪里开始 |
 | --- | --- | --- |
-| 下载一个 Mod 或批量下载合集 | 浏览器扩展、Bridge、IDM | [首次下载](#首次下载) |
+| 下载一个 Mod 或批量下载合集 | 浏览器扩展、桌面程序（或独立 Bridge）、IDM | [首次下载](#首次下载) |
 | 浏览已有索引、查看任务和浏览记录 | ModTrace 桌面程序（自动连接或启动 Router） | [打开桌面资源库](#打开桌面资源库) |
-| 把磁盘上的旧归档纳入资源库 | Bridge、桌面程序 | [导入已有归档](#导入已有归档) |
+| 把磁盘上的旧归档纳入资源库 | 桌面程序 | [导入已有归档](#导入已有归档) |
 | 对照合集查缺、为手动安装准备文件 | 桌面程序和已建立的索引 | [合集与 Dropzone](#合集与-dropzone) |
 
 **桌面窗口不需要打开浏览器。** 在 Nexus 登录、获取下载链接和运行合集队列仍需要浏览器扩展。仅下载时可以不开桌面程序。
@@ -45,7 +45,9 @@ notepad.exe .\native-host\config.json
 - 配置缺失或 JSON 解析失败时，Bridge 会记录 `config-error` 并使用默认值。默认目录为仓库下的 `downloads\` 和 `downloads\Collections\`。请核对下一步返回的实际路径。
 - `native-host\` 保留了早期 Native Messaging 实现。当前扩展通过 HTTP 联系 Bridge，只复用这里的配置文件，无需运行 `native-host\install.ps1`。
 
-### 2. 启动 Bridge
+### 2. 启动 ModTrace
+
+推荐双击 [ModTrace.cmd](ModTrace.cmd)，等待桌面窗口就绪。首次构建依赖见[打开桌面资源库](#打开桌面资源库)。默认一个 Node 进程同时提供下载与资源库接口。仅在**不使用桌面程序**时，才需要单独执行下面的第一条命令。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bridge\start.ps1
@@ -54,7 +56,7 @@ Invoke-RestMethod http://127.0.0.1:38765/ping
 
 确认 `ok` 和 `idmExists` 都为 `True`、`dryRun` 为 `False`，并检查两个目录。`ok` 只说明 Bridge 能响应请求。`idmExists` 才表示配置的程序路径存在。
 
-修改配置后，在扩展里点 **刷新状态** 或再次调用 `/ping`，Bridge 会重新读取配置。更新 Bridge 源码后运行 `.\bridge\start.ps1 -Restart`。
+修改配置后，在扩展里点 **刷新状态** 或再次调用 `/ping`，Bridge 会重新读取配置。集成模式更新源码后退出托盘并重新启动。独立模式更新 Bridge 源码后运行 `.\bridge\start.ps1 -Restart`。
 
 ### 3. 加载扩展并试下一个文件
 
@@ -92,7 +94,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\router\start.ps1
 ```
 
 - 启动器构建或复用 `ModTrace.exe`。窗口用 WinForms 和 WebView2 加载本地界面文件。`38766` 只提供 API，直接访问根网址不会显示面板。
-- 桌面程序会连接同端口的现有 Router，找不到时自行启动。**它不会启动 Bridge 或 IDM。** 需要导入磁盘文件时，先启动 Bridge。
+- 桌面程序会连接同端口的现有 Router，找不到时自行启动。新启动的核心一并提供 Bridge 功能，若已有独立 Bridge 则复用。IDM 在下发时才被调用。升级前先退出旧托盘进程。
 - 关闭窗口会收起到托盘。左键点击托盘图标或再次启动可恢复窗口。托盘「退出」会停止由桌面程序拉起的 Router，单独运行的 Router 会继续工作。
 - 只有主动打开 Nexus 外部链接时，桌面程序才会调用默认浏览器。桌面里的任务列表用于查看状态，重新获取链接仍在 Nexus 页面进行。
 
@@ -122,6 +124,8 @@ Dropzone 为手动导入 Mod 管理器准备临时目录。默认在源文件所
 
 ## 组件如何协作
 
+[2.0 路线与阶段验收](docs/ARCHITECTURE-2.0.md)｜过渡期保留两个 1.x 端口。查看接口状态中的 `bridgeMode`，`integrated` 表示进程内调用，`external` 表示使用独立 Bridge。
+
 ```text
 Nexus 页面 → 浏览器扩展 ── POST /download ──→ Bridge (38765) → IDM → 磁盘归档
                 │                              ↑
@@ -136,10 +140,10 @@ Nexus 页面 → 浏览器扩展 ── POST /download ──→ Bridge (38765) 
 | --- | --- | --- |
 | 浏览器扩展 | [content.js](extension/content.js) · [collection.js](extension/collection.js) · [background.js](extension/background.js) | 识别按钮、解析链接、调度合集、拦截下载、与本机服务通信 |
 | Bridge | [server.js](bridge/server.js) · [idm-history.js](bridge/idm-history.js) | 校验下载域名与目录、处理同名文件、调用 `IDMan.exe`、读取 IDM 历史 |
-| Router | [server.js](router/server.js) · [services](router/services/) · [db.js](router/db.js) | 提供资源库 API、索引归档、核对任务状态、维护 SQLite 数据。通过 [bridge-client.js](router/lib/bridge-client.js) 查询 Bridge |
+| Router | [server.js](router/server.js) · [services](router/services/) · [db.js](router/db.js) | 提供资源库 API、索引归档、核对任务状态、维护 SQLite 数据。[适配器](router/lib/bridge-client.js) 默认直接调用 [下载服务](bridge/service.js)，外部模式走 HTTP |
 | 桌面程序 | [desktop](router/desktop/) · [ui](router/ui/) | 管理窗口、托盘、单实例唤起和 Router 生命周期，加载本地 HTML、CSS 和 JavaScript |
 
-扩展默认使用固定的 `127.0.0.1:38765` 和 `127.0.0.1:38766`。如果只修改服务端口，扩展不会自动发现新地址。两个服务均无鉴权，请保持仅本机访问，不要转发到局域网或公网。保留域名白名单和 `allowAnyHost: false`，日常使用请关闭扩展里的「拦截所有站内下载」调试选项。
+扩展默认使用固定的 `127.0.0.1:38765` 和 `127.0.0.1:38766`。如果只修改服务端口，扩展不会自动发现新地址。两个接口目前均无鉴权，请保持仅本机访问，不要转发到局域网或公网。保留域名白名单和 `allowAnyHost: false`，日常使用请关闭扩展里的「拦截所有站内下载」调试选项。
 
 ## 排查问题
 
@@ -152,7 +156,7 @@ Invoke-RestMethod http://127.0.0.1:38766/api/status
 
 | 现象 | 先检查什么 |
 | --- | --- |
-| Bridge 未连接或提示版本过旧 | 检查 `node --version`、`bridge\bridge.log` 和 38765 端口。更新代码后用启动脚本的 `-Restart` 参数重启 |
+| Bridge 未连接或提示版本过旧 | 检查 `node --version`、`bridge\bridge.log` 和 38765 端口。集成模式重启桌面程序，独立模式更新代码后用启动脚本的 `-Restart` 参数重启 |
 | 页面点击无反应 | 确认扩展已启用，检查「Manual download 直接下载」。重新加载扩展后刷新 Nexus 页面 |
 | 提示成功但 IDM 没有任务 | 检查 `idmExists`、`dryRun`、目标目录同名文件，查看 Bridge 日志中的 `skip-existing`、`dry-run`、`spawned` 或 `spawn-error` |
 | IDM 等待确认 | `silent: true` 会传递 `/n`。仍有弹窗时可手动调整 IDM 设置，或使用下方可选脚本 |
@@ -182,10 +186,12 @@ Invoke-RestMethod http://127.0.0.1:38766/api/status
 
 ## 开发与测试
 
+用 Node 24 执行 `node tools/backup-modtrace.js` 保存数据库和当前配置，用 `node tools/test-snapshot.js <快照目录>` 演练副本恢复。不会备份 Mod 归档。
+
 下面的检查覆盖链接解析、合集、队列、验证处理、IDM 历史解析、文件识别和资源库模型。它们不能代替真实 Nexus 登录、IDM 下载或桌面窗口测试。
 
 ```powershell
-foreach ($test in 'nexus-utils','collection-utils','queue-pacing','challenge-utils','idm-history','identity','modtrace','router-model') {
+foreach ($test in 'nexus-utils','collection-utils','queue-pacing','challenge-utils','idm-history','identity','modtrace','router-model','integrated') {
     node ".\tools\test-$test.js"
     if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
 }

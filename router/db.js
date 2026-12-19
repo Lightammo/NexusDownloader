@@ -23,6 +23,10 @@ const SCHEMA_VERSION = 2;
 fs.mkdirSync(cfg.DATA_DIR, { recursive: true });
 
 const db = new DatabaseSync(cfg.DB_PATH);
+if (db.prepare('PRAGMA user_version').get().user_version > SCHEMA_VERSION) {
+  db.close();
+  throw new Error('Database schema is newer than this build of ModTrace. Refusing to downgrade.');
+}
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA busy_timeout = 3000');
 

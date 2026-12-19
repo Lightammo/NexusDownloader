@@ -20,7 +20,8 @@ const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const VERSION = '1.0.1';
 const HOST = '127.0.0.1';
 const PORT = normalizePort(process.env.MODTRACE_PORT || 38766);
-const BRIDGE_URL = String(process.env.MODTRACE_BRIDGE_URL || 'http://127.0.0.1:38765').replace(/\/$/, '');
+const BRIDGE_PORT = Number(process.env.NEXUS_BRIDGE_PORT || 38765);
+const BRIDGE_URL = String(process.env.MODTRACE_BRIDGE_URL || 'http://127.0.0.1:' + BRIDGE_PORT).replace(/\/$/, '');
 
 const DROPZONE_TEMPLATE = String(process.env.MODTRACE_DROPZONE_TEMPLATE || '{drive}:\\ModTrace_Dropzone');
 const CHECK_TIMEOUT_MS = 1200;
@@ -83,6 +84,7 @@ module.exports = {
   VERSION,
   HOST,
   PORT,
+  BRIDGE_PORT,
   BRIDGE_URL,
   DROPZONE_TEMPLATE,
   CHECK_TIMEOUT_MS,

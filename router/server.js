@@ -2,7 +2,7 @@
 
 /**
  * ModTrace router v1.0.1 - local HTTP API and background services.
- * This process only *calls* the existing bridge (bridge/server.js untouched).
+ * Desktop mode hosts the download adapter alongside the library API.
  */
 
 const http = require('http');
@@ -181,7 +181,8 @@ const server = http.createServer(async (req, res) => {
         paused: config.paused,
         browseTracking: config.browseTracking,
         uptimeMs: Date.now() - startTime,
-        bridge: (await bridge.ping()).connected,
+        bridge: (await bridge.ping()).ok,
+        bridgeMode: bridge.mode(),
         adopting: adoptState.running,
         adoption: adoptState.last,
         indexCount: Number((all('SELECT COUNT(*) AS c FROM file_index')[0] || {}).c) || 0,
@@ -560,6 +561,9 @@ function onListening() {
 }
 
 async function initialize() {
+  if (process.argv.includes('--desktop') || process.argv.includes('--integrated')) {
+    await bridge.attach();
+  }
   const count = Number((all('SELECT COUNT(*) AS c FROM file_index')[0] || {}).c) || 0;
   if (count === 0) {
     // First run after the 0.3.2 -> 1.0.0 upgrade: adopt the existing archive

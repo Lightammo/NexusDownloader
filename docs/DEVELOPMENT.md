@@ -1,6 +1,6 @@
 # ModTrace 开发文档
 
-> 适用版本：**v1.0.1**（extension / bridge 同版本；router 独立进程同为 1.0.1）
+> 本文记录 1.0.1 兼容接口。2.0 过渡期运行方式见 [重构计划](ARCHITECTURE-2.0.md)。
 > 最后更新：2026-11-28
 > 面向：维护者、二次开发、排查 Nexus 页面变化
 > 文档分工：README 负责安装、联调、排错、卸载；本文负责架构、接口、实现细节、测试与发布。
@@ -60,7 +60,7 @@ Chrome/Edge (MV3)
 | `extension/lib/challenge-utils.js` | 纯函数：验证标签页状态、自动等待/置前、预热门槛 | content / SW / 测试共用 |
 | `extension/lib/file-link.js` | 按 fileId 换直链（一键与合集共用） | content 加载 |
 | `extension/background.js` | 消息路由、GraphQL、合集去重、台账、桥接调用 | MV3 service worker，可休眠 |
-| `bridge/server.js` | 常驻 Node 进程，校验并启动 IDM | 独立进程，开机启动可选 |
+| `bridge/server.js`、`bridge/service.js` | HTTP 接口、校验并启动 IDM | 桌面默认进程内复用，也支持独立启动 |
 | `bridge/idm-history.js` | 读 IDM 历史（注册表 / 日志 / URL 历史） | 被桥接按需调用，60s 缓存 |
 | `router/` | 可选本地资源管理器：索引、文件副本、文件任务、Collection 标签、浏览记录、Dropzone | 独立 Node 进程 38766，不参与下载执行 |
 | `extension/lib/modtrace.js` | content 侧封装：去重查询、浏览上报、任务/合集同步 | 与 content 一起加载 |

@@ -199,6 +199,8 @@ function candidatePaths(row, pingInfo) {
   const name = NexusCollection.sanitizeFilename(row.filename);
   if (!name) return Array.from(new Set(out));
   if (pingInfo.downloadDir) out.push(path.resolve(pingInfo.downloadDir, name));
+  // Older bridges placed even loose downloads directly under collectionRoot.
+  if (pingInfo.collectionRoot) out.push(path.resolve(pingInfo.collectionRoot, name));
   return Array.from(new Set(out));
 }
 
@@ -774,7 +776,7 @@ function importLocal() {
 async function importLocalOnce() {
   const info = await ping();
   const downloadDir = core.text(info && info.downloadDir);
-  if (!downloadDir || !fs.existsSync(downloadDir)) {
+  if (!downloadDir || (!fs.existsSync(downloadDir) && !fs.existsSync(info.collectionRoot || ''))) {
     return { ok: false, error: '桥接未提供可访问的下载目录', scanned: 0, added: 0, updated: 0 };
   }
   const root = path.resolve(downloadDir);

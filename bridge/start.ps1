@@ -18,7 +18,7 @@ $port = 38765
 $server = Join-Path $PSScriptRoot 'server.js'
 $expected = ''
 try {
-    $match = Select-String -LiteralPath $server -Pattern "^const VERSION = '([0-9.]+)';" | Select-Object -First 1
+    $match = Select-String -LiteralPath (Join-Path $PSScriptRoot 'service.js') -Pattern "^const VERSION = '([0-9.]+)';" | Select-Object -First 1
     if ($match) { $expected = $match.Matches[0].Groups[1].Value }
 } catch {
     # version is only used for the warning
@@ -42,6 +42,14 @@ function Get-BridgePidFromLog([string]$LogPath, [int]$LocalPort) {
 try {
     $existing = Invoke-RestMethod -Uri "http://127.0.0.1:$port/ping" -TimeoutSec 2
     if ($existing.ok) {
+        if ($existing.integrated) {
+            if ($Restart) {
+                Write-Warning 'Bridge belongs to ModTrace. Restart the desktop application instead.'
+                exit 1
+            }
+            Write-Host 'ModTrace already provides the download service.'
+            exit 0
+        }
         $versionMatches = (-not $expected -or $existing.bridge -eq $expected)
         if (-not $Restart -and $versionMatches) {
             Write-Host "Bridge already running on http://127.0.0.1:$port (v$($existing.bridge))"

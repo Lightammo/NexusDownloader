@@ -60,3 +60,4 @@ C   浏览器扩展 ── 配对后的本机接口 ──┐
 
 - 起点为 Windows 独立窗口、单实例托盘和既有 Node 服务。P0 之前桌面只负责启动 Router，下载仍需单独启动 Bridge。
 - P0 已加入在线备份和副本验证。使用 Node 24 运行 `node tools/backup-modtrace.js`，成功时在 `router/data/backups/` 下得到包含 `manifest.json` 的新目录。用 `node tools/test-snapshot.js <快照目录>` 检查完整性和各表行数。工具不会用备份覆盖原库。配置文件单独复制，备份期间请避免改设置。快照含本机路径等私有数据，禁止提交。
+- P1 已实现桌面合并启动。独立调试可运行 `node router/server.js --integrated`。不加参数保留旧 Router 行为。显式设置 `MODTRACE_BRIDGE_URL` 时使用指定的外部服务。普通下载遵循 `downloadDir`，索引仍检查旧版曾使用的合集根目录。使用 `node tools/test-integrated.js` 验证端口、生命周期、目录和冲突。
