@@ -27,6 +27,18 @@ try {
   for (const [table, count] of Object.entries(rows)) {
     assert.ok(restored.rows[table] >= count, table + ': missing rows after opening the restored database');
   }
+  if (version === 2 && store.SCHEMA_VERSION === 3) {
+    const before = fs.readdirSync(temp).find(file => file.includes('.pre-v3.'));
+    assert.ok(before, 'No automatic backup before v3 migration');
+    const original = new DatabaseSync(path.join(temp, before), { readOnly: true });
+    try {
+      assert.deepEqual(inspect(original), { rows, version });
+      for (const table of ['file_index', 'file_tasks', 'collection_file_links', 'visit_log', 'file_locations']) {
+        const query = 'SELECT * FROM ' + table + ' ORDER BY rowid';
+        assert.deepEqual(db.prepare(query).all(), original.prepare(query).all(), table);
+      }
+    } finally { original.close(); }
+  }
   console.log('Verified ' + Object.keys(rows).length + ' tables, schema ' + version + ' -> ' + restored.version);
 } finally {
   if (db) db.close();

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Embedded SQLite store (schema v2).
+ * Embedded SQLite store (schema v3).
  *
  * v2 makes the game part of every resource identity. Nexus assigns mod ids
  * per game, so `(game_domain, mod_id, file_id)` is the only globally unique
@@ -18,7 +18,7 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const cfg = require('./config.js');
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 fs.mkdirSync(cfg.DATA_DIR, { recursive: true });
 
@@ -31,6 +31,21 @@ db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA busy_timeout = 3000');
 
 const SCHEMA = `
+  -- Per-handoff history also covers manual downloads with no Nexus identity.
+  -- Never persist a signed link, browser token or IDM command in this table.
+  CREATE TABLE IF NOT EXISTS download_attempts (
+    id TEXT PRIMARY KEY,
+    game_domain TEXT NOT NULL,
+    mod_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('starting','dispatched','failed','landed','expired')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_attempts_target ON download_attempts(target, status);
+  CREATE INDEX IF NOT EXISTS idx_attempts_file ON download_attempts(game_domain, mod_id, file_id, status);
+
   CREATE TABLE IF NOT EXISTS file_index (
     game_domain      TEXT NOT NULL DEFAULT '',
     mod_id           TEXT NOT NULL,
@@ -241,9 +256,9 @@ function tableColumns(name) {
   return all('PRAGMA table_info(' + name + ')').map((row) => row.name);
 }
 
-function backupDatabase() {
+function backupDatabase(version = 2) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const target = path.join(cfg.DATA_DIR, 'modtrace.db.pre-v2.' + stamp + '.bak');
+  const target = path.join(cfg.DATA_DIR, 'modtrace.db.pre-v' + version + '.' + stamp + '.bak');
   db.exec("VACUUM INTO '" + target.replace(/'/g, "''") + "'");
   return target;
 }
@@ -362,10 +377,22 @@ function migrate() {
   const fileIndexExists = tableExists('file_index');
   if (fileIndexExists && !hasColumn('file_index', 'game_domain')) {
     migrateFromV1();
-  } else {
-    db.exec(SCHEMA);
+  } else if (fileIndexExists && db.prepare('PRAGMA user_version').get().user_version < SCHEMA_VERSION) {
+    backupDatabase(SCHEMA_VERSION);
   }
 
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(SCHEMA);
+    finishMigration();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function finishMigration() {
   // Columns added after the first v2 build, idempotent.
   ensureColumn('file_aliases', 'canonical_game_domain', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('file_index', 'official_mod_id', "TEXT NOT NULL DEFAULT ''");

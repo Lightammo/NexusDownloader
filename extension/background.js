@@ -58,6 +58,12 @@ async function saveSettings(patch) {
 async function addEvent(event) {
   const data = await chrome.storage.local.get({ events: [] });
   const events = Array.isArray(data.events) ? data.events : [];
+  if (event.url) {
+    try {
+      const url = new URL(event.url);
+      event.url = url.origin + url.pathname;
+    } catch { event.url = ''; }
+  }
   events.unshift(Object.assign({ at: Date.now() }, event));
   await chrome.storage.local.set({ events: events.slice(0, MAX_EVENTS) });
 }
@@ -99,11 +105,16 @@ async function callBridge(pathname, body) {
     const response = await fetch(BRIDGE_URL + pathname, options);
     const data = await response.json();
     if (!response.ok && data && !data.error) data.error = 'HTTP ' + response.status;
+    if (pathname === '/download' && data && data.ok) {
+      if (data.dryRun) data.notice = '演练模式，未启动 IDM';
+      else if (data.skipped === 'active') data.notice = '相同任务正在处理中，已跳过';
+      else if (data.skipped) data.notice = '目标目录已存在同名文件，已跳过';
+    }
     return data;
   } catch (err) {
     return {
       ok: false,
-      error: '本地桥接未启动或无法连接（运行 bridge\\start.ps1）：' + (err && err.message ? err.message : String(err))
+      error: '请启动 ModTrace 或独立 Bridge：' + (err && err.message ? err.message : String(err))
     };
   }
 }
@@ -427,11 +438,12 @@ async function collectionSend(input) {
     filename,
     subdir,
     onExisting,
+    modId: input.modId, fileId: input.fileId, gameDomain: input.gameDomain, version: input.version,
     referrer: String((input && input.referrer) || ''),
     source: 'collection'
   });
 
-  if (response && response.ok && !response.skipped) {
+  if (response && response.ok && !response.skipped && !response.dryRun) {
     await recordDispatch({
       key: String((input && input.key) || ''),
       dir: response.dir || '',
@@ -450,9 +462,8 @@ async function collectionSend(input) {
       message: '已交给 IDM（合集）',
       source: 'collection'
     });
-    // Index this file as pending and mark its file task dispatched; the router
-    // promotes it to "completed" only after the archive is really on disk.
-    callRouter('/api/index/note-dispatched', {
+    // Compatibility with standalone Bridge and older desktop builds.
+    if (!response.recorded) callRouter('/api/index/note-dispatched', {
       modId: String((input && input.modId) || ''),
       fileId: String((input && input.fileId) || ''),
       filename: response.filename || filename,
@@ -668,7 +679,7 @@ async function handleCreated(item) {
 
   const ok = !!(response && response.ok);
   const message = ok
-    ? '已交给 IDM'
+    ? response.notice || '已交给 IDM'
     : '发送失败: ' + ((response && response.error) || '未知错误');
 
   await addEvent({
@@ -684,7 +695,7 @@ async function handleCreated(item) {
       .sendMessage(item.tabId, {
         type: 'nexus-downloader:toast',
         ok,
-        text: ok ? '已交给 IDM：' + filename : 'IDM 接管失败：' + ((response && response.error) || '未知错误')
+        text: ok ? response.notice || '已交给 IDM：' + filename : 'IDM 接管失败：' + ((response && response.error) || '未知错误')
       })
       .catch(() => {});
   }
@@ -735,7 +746,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       callBridge('/download', {
         url,
-        filename,
+        filename, fileId, modId: message.modId, gameDomain: message.gameDomain, version: message.version,
+        modName: message.modName, author: message.author,
         referrer: String(message.referrer || ''),
         source: 'page-click'
       })
@@ -748,13 +760,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             fileId,
             gameId,
             message: ok
-              ? '已交给 IDM（页面一键下载）'
+              ? response.notice || '已交给 IDM（页面一键下载）'
               : '发送失败: ' + ((response && response.error) || '未知错误'),
             source: 'page-click'
           });
-          // Fire-and-forget: let the router index this file once it lands.
-          // A missing router must never delay or alter the IDM hand-off.
-          if (ok && fileId) {
+          // Integrated handoffs already registered the task before responding.
+          if (ok && fileId && !response.recorded && !response.skipped && !response.dryRun) {
             callRouter('/api/index/note-dispatched', {
               modId: String(message.modId || ''),
               fileId,
@@ -782,7 +793,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             ok: !!(response && response.ok),
             url: String(message.url || ''),
             filename: String(message.filename || ''),
-            message: response && response.ok ? '手动发送到 IDM' : '发送失败: ' + ((response && response.error) || '未知错误'),
+            message: response && response.ok ? response.notice || '手动发送到 IDM' : '发送失败: ' + ((response && response.error) || '未知错误'),
             source: 'manual'
           });
           sendResponse(response);
@@ -981,9 +992,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // ---------------------------------------------------------------------------
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const data = await chrome.storage.local.get(['settings']);
+  const data = await chrome.storage.local.get(['settings', 'events']);
   if (!data.settings) {
     await chrome.storage.local.set({ settings: DEFAULTS });
   }
-  await chrome.storage.local.set({ events: [] });
+  if (!Array.isArray(data.events)) await chrome.storage.local.set({ events: [] });
 });

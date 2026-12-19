@@ -195,6 +195,13 @@ function candidatePaths(row, pingInfo) {
     }
   }
   if (row && row.path) out.push(path.resolve(row.path));
+  if (row && row.status === 'pending') {
+    // Collection targets live below a subfolder. An expected path is not yet a physical copy.
+    const attempt = get(
+      "SELECT target FROM download_attempts WHERE game_domain=? AND mod_id=? AND file_id=? AND status IN ('dispatched','landed') ORDER BY created_at DESC LIMIT 1",
+      [row.game_domain, row.mod_id, row.file_id]);
+    if (attempt && attempt.target) return [attempt.target];
+  }
   if (!pingInfo || !row || !row.filename) return Array.from(new Set(out));
   const name = NexusCollection.sanitizeFilename(row.filename);
   if (!name) return Array.from(new Set(out));
@@ -254,7 +261,7 @@ async function verifyAll() {
           [primary.path, primary.size, Date.now(), row.game_domain, row.mod_id, row.file_id]
         );
       }
-    } else if (row.status !== 'missing') {
+    } else if (row.status !== 'missing' && row.status !== 'pending') {
       missing += 1;
       run(
         `UPDATE file_index SET status = 'missing', updated_at = ?
@@ -275,7 +282,8 @@ async function pollPending() {
   const landed = [];
   const timedOut = [];
   for (const row of rows) {
-    if (Number(row.downloaded_at) < cutoff) {
+    const found = locateFile(row, info);
+    if (!found && Number(row.downloaded_at) < cutoff) {
       run(
         `UPDATE file_index SET status = 'missing', updated_at = ?
           WHERE game_domain = ? AND mod_id = ? AND file_id = ?`,
@@ -284,7 +292,6 @@ async function pollPending() {
       timedOut.push({ gameDomain: row.game_domain, modId: row.mod_id, fileId: row.file_id });
       continue;
     }
-    const found = locateFile(row, info);
     if (!found) continue;
     const at = Math.max(Number(row.downloaded_at) || 0, Math.round(found.mtimeMs));
     addLocation(row.game_domain, row.mod_id, row.file_id, found);
@@ -314,6 +321,7 @@ async function syncFromIdmHistory(force) {
     const match = NexusCollection.matchIdmRecord(item, records);
     if (!match) continue;
     const found = locateFile(row, info);
+    if (!found && row.status === 'pending') continue;
     const downloadedAt = Date.parse(match.record.dateAdded) || Number(row.downloaded_at) || Date.now();
     run(
       `UPDATE file_index SET status = ?, path = ?, size = ?, downloaded_at = ?, updated_at = ?

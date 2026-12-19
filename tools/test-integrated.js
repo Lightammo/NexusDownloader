@@ -81,7 +81,7 @@ test('desktop owns both ports, uses configured paths and closes both listeners o
   assert.equal(status.bridgeMode, 'integrated');
   assert.equal(status.bridge, true);
   assert.equal((await request('/ping')).pid, child.pid);
-  const item = { url: 'https://cdn.nexusmods.com/sample.zip?token=PRIVATE', filename: 'sample.zip' };
+  const item = { gameDomain: 'skyrim', modId: '1', fileId: '2', url: 'https://cdn.nexusmods.com/sample.zip?token=PRIVATE', filename: 'sample.zip' };
   const dry = await request('/download', item);
   assert.equal(dry.dryRun, true);
   assert.equal(dry.dir, downloadDir);
@@ -94,6 +94,11 @@ test('desktop owns both ports, uses configured paths and closes both listeners o
   fs.writeFileSync(existing, 'fixture');
   assert.equal((await request('/check', { names: [item.filename] })).files[item.filename].size, 7);
   assert.equal((await request('/download', item)).skipped, 'disk');
+  assert.equal((await request('/api/status')).taskCount, 0);
+  const legacy = { gameDomain: 'test', modId: '123', fileId: '99', filename: 'pending.zip' };
+  assert.ok((await request('/api/index/note-dispatched', legacy)).ok);
+  await request('/api/index/verify', {});
+  assert.equal((await request('/api/status')).taskCount, 1);
   assert.equal(fs.readFileSync(existing, 'utf8'), 'fixture');
   child.stdin.end();
   assert.equal((await child.done)[0], 0);

@@ -26,8 +26,9 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 - 数据目录：`router/data/`（DB、配置、Dropzone 状态、简介图缓存），已 gitignore。
 - 桌面窗口使用 WinForms 和 WebView2，首次构建需要 .NET 8 SDK 和 NuGet。关闭窗口收起到托盘，重复启动恢复窗口。托盘右键「退出」会一并停止它启动的服务。手动启动的独立服务会保留。
 - 运行 `router/uninstall.ps1` 可停止服务并移除旧启动项，保留数据。
+- **v2→v3 迁移**，首次启动先保存 `modtrace.db.pre-v3.<时间>.bak`，随后在事务中添加下发尝试表和索引。程序拒绝打开比自身更新的数据库版本。
 - **v1→v2 迁移**：首次启动会把旧库自动升级为游戏键模型，并在同目录留 `modtrace.db.pre-v2.<时间>.bak`。
-  回滚：退出 router → 删除 `modtrace.db`（含 `-wal/-shm`）→ 把备份改名为 `modtrace.db` → 重新启动。
+  回滚前先退出 Router，保留现有目录。将备份复制到单独目录后以 `modtrace.db` 打开，不要混用其他库的 WAL 或 SHM。
 - 迁移只改索引/任务/标签，**不动任何源归档文件**。
 
 ### 1.1 从 0.3.2 升级：本地已有数据怎么接管
@@ -51,13 +52,14 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 
 ---
 
-## 2. 数据模型（schema v2）
+## 2. 数据模型（schema v3）
 
 | 表 | 主键 | 作用 |
 |---|---|---|
 | `file_index` | `(game_domain, mod_id, file_id)` | 本地归档索引：文件名/大小/路径/版本/下载时间/`present|pending|missing` |
 | `file_locations` | `(game_domain, mod_id, file_id, path)` | 同一逻辑文件的全部物理副本；`file_index.path` 是主副本 |
 | `file_aliases` | `(game_domain, mod_id, file_id)` | 文件名推测 ID → 官方 ID；同一归档只显示一行 |
+| `download_attempts` | `id` | 每次下发及目标路径，区分启动中、已下发、失败、落盘、超时。不存下载直链 |
 | `file_tasks` | `(game_domain, mod_id, file_id)` | 文件任务：`queued → dispatched → completed / failed`、重试、错误 |
 | `collection_file_links` | `(collection_id, game_domain, mod_id, file_id)` | Collection ↔ 文件的多对多标签 |
 | `collection_files` | `(collection_id, mod_id, file_id)` | Collection 官方清单（GraphQL/扩展同步写入，只读源） |
@@ -81,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 ```
 扩展找到直链 → bridge /download → IDM
    │
-   ├─ background 同时 POST /api/index/note-dispatched
+   ├─ 集成模式由 dispatch.js 直接登记。独立模式由扩展 POST /api/index/note-dispatched
    │     → file_index 记 pending
    │     → file_tasks 记 dispatched（已 complete 的不降级）
    │

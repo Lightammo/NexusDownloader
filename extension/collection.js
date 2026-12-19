@@ -1159,7 +1159,7 @@
       redo.setAttribute('data-act', 're-download');
       redo.setAttribute('data-key', item.key);
       redo.textContent = '重下';
-      redo.title = '删除同名旧文件后再下载（会覆盖）';
+      redo.title = '重下同名文件（请先确认已有备份）';
       row.appendChild(redo);
     }
 
@@ -1568,7 +1568,7 @@
     const detail = st.detail ? '\n当前：' + st.detail : '';
     if (
       !window.confirm(
-        '覆盖 ' + name + '？' + detail + '\n\n会删除目标目录中的同名文件后重新下载。'
+        '覆盖 ' + name + '？' + detail + '\n\n将替换目标目录中的同名文件。旧版桥接会直接删除旧文件，请确认已有备份。'
       )
     ) {
       return;
@@ -1584,7 +1584,7 @@
     updateSelectionUi();
     try {
       const outcome = await processItem(item, { index: 1, total: 1, onExisting: 'replace' });
-      if (outcome === 'ok') {
+      if (outcome === 'ok' && st.state !== 'skipped') {
         st.duplicate = '';
         log('已覆盖重下：' + name, 'good');
         syncTaskToRouter('mod', [key], 'done', 1);
@@ -1670,10 +1670,10 @@
         });
 
         if (response && response.ok) {
-          if (response.skipped) {
+          if (response.skipped || response.dryRun) {
             st.state = 'skipped';
-            st.error = '目标目录已有同名文件';
-            log(prefix + '跳过：目标目录已有 ' + (response.filename || item.uri), 'info');
+            st.error = response.notice || '未下发';
+            log(prefix + st.error + ' · ' + (response.filename || item.uri), 'info');
           } else {
             const name = response.filename || item.uri;
             st.state = 'sent';

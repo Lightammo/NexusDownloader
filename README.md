@@ -63,7 +63,7 @@ Invoke-RestMethod http://127.0.0.1:38765/ping
 1. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。开启开发者模式，选择「加载已解压的扩展程序」，指定仓库下的 **`extension\`**。
 2. 打开扩展弹窗，核对「本地桥接」「IDM」和目标目录。暂时没有启动桌面程序时，「本地助手」显示未连接是正常的。
 3. 登录 Nexus Mods，刷新已打开的 Mod 页面。在 **Files** 里选择一个目标目录中还没有的小文件，点击 **Manual download**。如果提示无法获取链接，按页面指引打开下载页，完成必要的登录或验证。
-4. 查看 IDM 中的任务，再检查 `downloadDir` 里的文件。**「已交给 IDM」不代表下载完成。** 同名跳过和演练模式也可能返回成功，最终以磁盘文件和 IDM 状态为准。
+4. 查看 IDM 中的任务，再检查 `downloadDir` 里的文件。**「已交给 IDM」不代表下载完成。** 新扩展会单独提示同名跳过、任务正在处理和演练模式。最终以磁盘文件和 IDM 状态为准。
 
 扩展默认同时开启两条路径。「Manual download 直接下载」处理页面按钮，「自动拦截 Nexus 下载」处理浏览器已经创建的下载。后者会先取消浏览器任务，再联系 Bridge。Bridge 离线时请先关闭自动拦截，恢复后重新发起下载。弹窗也可手动发送有效的 CDN 直链。
 
@@ -83,7 +83,7 @@ Invoke-RestMethod http://127.0.0.1:38765/ping
 | IDM 历史（可关闭） | 找到了匹配记录，文件可能已移动或删除 |
 | Router 索引（可选） | 本地库在其他目录也可能找到现存副本，单次查询最多检查 500 项 |
 
-默认跳过重复项。**选择覆盖或确认「重下」时，Bridge 会先删除目标目录中的同名旧文件，再启动 IDM。** 新下载失败时旧文件不会自动恢复。普通单文件下载也会检查目标目录同名文件，但本地库给出的跨目录重复提示不会自动阻止单文件下发。
+默认跳过重复项。**确认覆盖时，新版 Bridge 会将原文件改名为同目录下的 `原文件名.dl_….bak`，再启动 IDM。** 启动失败且目标位置仍空时会尝试还原。如果 IDM 已启动但传输失败，保留备份供手动恢复。旧版 Bridge 会直接删除旧文件，升级时请先退出旧进程。普通单文件下载也会检查目标目录同名文件，但本地库给出的跨目录重复提示不会自动阻止单文件下发。
 
 ## 打开桌面资源库
 
@@ -143,6 +143,8 @@ Nexus 页面 → 浏览器扩展 ── POST /download ──→ Bridge (38765) 
 | Router | [server.js](router/server.js) · [services](router/services/) · [db.js](router/db.js) | 提供资源库 API、索引归档、核对任务状态、维护 SQLite 数据。[适配器](router/lib/bridge-client.js) 默认直接调用 [下载服务](bridge/service.js)，外部模式走 HTTP |
 | 桌面程序 | [desktop](router/desktop/) · [ui](router/ui/) | 管理窗口、托盘、单实例唤起和 Router 生命周期，加载本地 HTML、CSS 和 JavaScript |
 
+在集成模式，桌面核心按同一目标路径或完整的游戏域、Mod ID、File ID 合并活跃下发请求。没有 Nexus 身份的手动直链仅记录下发尝试。重启后下发结果不确定时，先等待文件出现或两小时超时。合集队列本身仍在浏览器中。
+
 扩展默认使用固定的 `127.0.0.1:38765` 和 `127.0.0.1:38766`。如果只修改服务端口，扩展不会自动发现新地址。两个接口目前均无鉴权，请保持仅本机访问，不要转发到局域网或公网。保留域名白名单和 `allowAnyHost: false`，日常使用请关闭扩展里的「拦截所有站内下载」调试选项。
 
 ## 排查问题
@@ -191,7 +193,7 @@ Invoke-RestMethod http://127.0.0.1:38766/api/status
 下面的检查覆盖链接解析、合集、队列、验证处理、IDM 历史解析、文件识别和资源库模型。它们不能代替真实 Nexus 登录、IDM 下载或桌面窗口测试。
 
 ```powershell
-foreach ($test in 'nexus-utils','collection-utils','queue-pacing','challenge-utils','idm-history','identity','modtrace','router-model','integrated') {
+foreach ($test in 'nexus-utils','collection-utils','queue-pacing','challenge-utils','idm-history','identity','modtrace','router-model','integrated','dispatch','extension-dispatch') {
     node ".\tools\test-$test.js"
     if ($LASTEXITCODE -ne 0) { throw "Failed: $test" }
 }

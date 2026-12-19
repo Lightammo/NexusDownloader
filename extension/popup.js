@@ -224,7 +224,7 @@ async function manualSend() {
   button.textContent = '发送';
 
   if (res && res.ok) {
-    setInlineMsg('manualMsg', '已发送：' + (res.filename || filename || '下载'), true);
+    setInlineMsg('manualMsg', res.notice || '已发送：' + (res.filename || filename || '下载'), true);
     $('manualUrl').value = '';
     $('manualName').value = '';
   } else {

@@ -21,6 +21,7 @@ const dropzone = require('./services/dropzone.js');
 const metadata = require('./services/metadata.js');
 const archiveMeta = require('./services/archive-meta.js');
 const extensionSync = require('./services/extension-sync.js');
+const dispatch = require('./services/dispatch.js');
 const fileTasks = require('./services/file-tasks.js');
 const identity = require('./services/identity.js');
 
@@ -345,15 +346,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && route === '/api/index/note-dispatched') {
-      const body = await readBody(req);
-      const file = indexer.upsert(Object.assign({}, body, { status: 'pending', downloadedAt: Date.now() }));
-      const task = fileTasks.markDispatched(file.game_domain, body.modId || file.mod_id, body.fileId || file.file_id, {
-        filename: file.filename,
-        size: file.size,
-        version: core.text(body.version),
-        sourceUrl: core.text(body.url)
-      });
-      return writeJson(res, 200, { ok: true, file, task });
+      return writeJson(res, 200, dispatch.noteDispatched(await readBody(req)));
     }
 
     if (req.method === 'POST' && route === '/api/index/sync') {
@@ -531,6 +524,7 @@ const pollTimer = setInterval(async () => {
   if (config.paused) return;
   try {
     await indexer.pollPending();
+    dispatch.reconcile();
     fileTasks.reconcile();
   } catch (_) {
     /* transient bridge/network issue: try again next tick */
@@ -562,7 +556,7 @@ function onListening() {
 
 async function initialize() {
   if (process.argv.includes('--desktop') || process.argv.includes('--integrated')) {
-    await bridge.attach();
+    await bridge.attach(dispatch.dispatch);
   }
   const count = Number((all('SELECT COUNT(*) AS c FROM file_index')[0] || {}).c) || 0;
   if (count === 0) {

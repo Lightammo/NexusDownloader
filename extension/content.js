@@ -925,11 +925,17 @@
         gameDomain,
         modId,
         version: snapshot && snapshot.version,
+        modName: snapshot && snapshot.name,
+        author: snapshot && snapshot.author,
         referrer: location.href
       });
 
       if (response && response.ok) {
-        if (MT && MT.syncTask) {
+        if (response.notice) {
+          show({ ok: true, text: response.notice, keepMs: 5000 });
+          return;
+        }
+        if (!response.recorded && MT && MT.syncTask) {
           MT.syncTask({
             kind: 'mod',
             // Handed to IDM, not landed on disk: the router promotes it later.
@@ -1037,6 +1043,7 @@
       type: 'nd:clickDownload',
       url: result.url,
       filename: autoFilename,
+      modId: U.modIdFromPath(location.pathname),
       fileId,
       gameId: result.gameId || gameId,
       gameDomain,
@@ -1044,7 +1051,7 @@
     });
 
     if (response && response.ok) {
-      show({ ok: true, text: '已交给 IDM：' + (response.filename || '下载'), keepMs: 5000 });
+      show({ ok: true, text: response.notice || '已交给 IDM：' + (response.filename || '下载'), keepMs: 5000 });
     } else {
       show({
         ok: false,

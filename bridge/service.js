@@ -153,7 +153,7 @@ function ping() {
   };
 }
 
-function download(input) {
+function prepare(input) {
   const id = 'dl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
 
   const parsed = new URL(String(input.url || ''));
@@ -165,13 +165,12 @@ function download(input) {
   }
 
   const requestedName = String(input.filename || '').trim();
-  const baseName = requestedName ? sanitizeFilename(requestedName) : filenameFromUrl(parsed);
+  const candidate = requestedName || filenameFromUrl(parsed);
+  const baseName = candidate ? sanitizeFilename(candidate) : '';
   const dir = resolveSubdir(input.subdir);
   fs.mkdirSync(dir, { recursive: true });
 
-  // Duplicates are never downloaded twice. `replace` is only sent after the
-  // user explicitly confirmed "overwrite this file" in the panel: the old file
-  // is removed at the last moment, so a missing IDM cannot destroy it.
+  // Only an explicit overwrite request may supersede an existing archive.
   const onExisting = input.onExisting === 'replace' ? 'replace' : 'skip';
   const filename = baseName;
   const targetPath = filename ? path.join(dir, filename) : '';
@@ -185,12 +184,20 @@ function download(input) {
     log({ event: 'dry-run', id, host: parsed.hostname, filename: filename || null, dir, replace: exists && onExisting === 'replace' });
     return { ok: true, id, dryRun: true, filename: filename || null, dir };
   }
+  return { id, filename, dir, parsed, targetPath, exists, onExisting, input };
+}
+
+async function launch(plan) {
+  const { id, filename, dir, parsed, targetPath, exists, onExisting, input } = plan;
   if (!fs.existsSync(config.idmPath)) {
     throw new Error('IDM executable not found: ' + config.idmPath);
   }
+  let previous;
   if (exists && onExisting === 'replace') {
-    log({ event: 'replace-existing', id, filename, dir, subdir: input.subdir || '' });
-    fs.rmSync(targetPath, { force: true });
+    if (!fs.lstatSync(targetPath).isFile()) throw new Error('Cannot replace a non-file');
+    previous = targetPath + '.' + id + '.bak';
+    fs.renameSync(targetPath, previous);
+    log({ event: 'replace-backup', id, filename, previous });
   }
 
   const args = [];
@@ -198,15 +205,19 @@ function download(input) {
   args.push('/d', parsed.toString(), '/p', dir);
   if (filename) args.push('/f', filename);
 
-  const child = spawn(config.idmPath, args, {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true
-  });
-  child.on('error', (err) => {
-    log({ event: 'spawn-error', id, error: String(err && err.message ? err.message : err) });
-  });
-  child.unref();
+  let child;
+  try {
+    child = spawn(config.idmPath, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('spawn', resolve);
+    });
+    child.unref();
+  } catch (err) {
+    log({ event: 'spawn-error', id, error: err.message });
+    if (previous && !fs.existsSync(targetPath)) fs.renameSync(previous, targetPath);
+    throw err;
+  }
 
   log({
     event: 'spawned',
@@ -218,7 +229,12 @@ function download(input) {
     subdir: input.subdir || '',
     source: input.source || 'bridge'
   });
-  return { ok: true, id, pid: child.pid, filename, dir, command: [config.idmPath].concat(args) };
+  return { ok: true, id, pid: child.pid, filename, dir, previous };
+}
+
+function download(input) {
+  const plan = prepare(input);
+  return plan.ok ? plan : launch(plan);
 }
 
 /** Bulk disk probe used by the panel's preflight and by the completion watcher. */
@@ -263,4 +279,4 @@ function openConfig() {
   return { ok: true, path: CONFIG_PATH };
 }
 
-module.exports = { ping, download, check, history, openFolder, openConfig, log };
+module.exports = { ping, prepare, launch, download, check, history, openFolder, openConfig, log };
