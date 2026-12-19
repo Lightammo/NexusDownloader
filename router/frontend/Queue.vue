@@ -40,12 +40,12 @@ const visible = computed(() => showHistory.value ? queue.jobs : active.value)
 const refresh = () => queue.sync()
 let timer:number
 onMounted(() => {
-  document.addEventListener('queue-refresh',refresh)
+  refresh()
   timer = window.setInterval(() => {
     if (!document.hidden && document.querySelector('#panel-tasks.active')) refresh()
   },3000)
 })
-onUnmounted(() => { clearInterval(timer); document.removeEventListener('queue-refresh',refresh) })
+onUnmounted(() => { clearInterval(timer) })
 </script>
 <template>
   <section v-if="queue.jobs.length || queue.error" class="downloads">

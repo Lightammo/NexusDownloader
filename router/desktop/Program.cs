@@ -59,7 +59,7 @@ internal sealed class MainWindow : Form
             try
             {
                 await router.Post("pause", new { paused = !pause.Checked });
-                if (view.CoreWebView2 != null) await view.ExecuteScriptAsync("void loadStatus()");
+                if (view.CoreWebView2 != null) await view.ExecuteScriptAsync("window.dispatchEvent(new Event('focus'))");
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "无法更新监控状态"); }
         };
@@ -89,7 +89,10 @@ internal sealed class MainWindow : Form
                 await router.Connect();
 #if UI_SMOKE
                 if(Environment.GetEnvironmentVariable("MODTRACE_UI_SMOKE")=="1" && router.Origin.Port!=38766)
+                {
+                    await router.Post("index/upsert",new{gameDomain="test",modId="7",fileId="11",filename="Example.zip",modName="Example",size=524288});
                     await router.Post("queue/submit",new{name="Demo",gameDomain="test",gameId=1,slug="demo",items=new[]{new{modId=1,fileId=2,uri="demo.zip"}}});
+                }
 #endif
                 view.Visible = true;
                 await view.LoadPanel(router.Origin);
@@ -101,8 +104,8 @@ internal sealed class MainWindow : Form
                     for (int i = 0; i < 100; i++)
                     {
                         await Task.Delay(150);
+                        await view.ExecuteScriptAsync("if(!document.querySelector('#panel-tasks'))document.querySelector('[data-tab=tasks]')?.click()");
                         if (await view.ExecuteScriptAsync("document.querySelectorAll('#status-chips .chip').length === 4 && !!document.querySelector('#queue-box article')") != "true") continue;
-                        await view.ExecuteScriptAsync("document.querySelector('[data-tab=tasks]').click()");
                         for (int k = 0; k < 40; k++)
                         {
                             await Task.Delay(100);
@@ -114,14 +117,27 @@ internal sealed class MainWindow : Form
                             await Task.Delay(100);
                             if (await view.ExecuteScriptAsync("!!document.querySelector('#queue-box article.paused')") == "true")
                             {
-                                File.WriteAllText(Path.Combine(Router.DataDir, "ui.ok"), "queue paused");
+                                foreach (var tab in new[]{"visits","collections","dropzone","settings","index"})
+                                {
+                                    await view.ExecuteScriptAsync($"document.querySelector('[data-tab={tab}]').click()");
+                                    await Task.Delay(250);
+                                    var result = await view.ExecuteScriptAsync("document.querySelectorAll('main .panel.active').length===1 && window.uiErrors.length===0");
+                                    if(result!="true")throw new InvalidOperationException("Tab failed: "+tab);
+                                }
+                                var detail=await view.ExecuteScriptAsync("document.querySelector('tr.row')?.click(); !!document.querySelector('tr.row')");
+                                if(detail!="true")throw new InvalidOperationException("Library row missing");
+                                await Task.Delay(100);
+                                if(await view.ExecuteScriptAsync("!!document.querySelector('.archive-detail')")!="true")throw new InvalidOperationException("Details missing");
+                                using var preview=File.Create(Path.Combine(Router.DataDir,"ui.png"));
+                                await view.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,preview);
+                                File.WriteAllText(Path.Combine(Router.DataDir, "ui.ok"), "queue paused; six tabs mounted");
                                 break;
                             }
                         }
                         break;
                     }
                     File.WriteAllText(Path.Combine(Router.DataDir, "ui.json"), await view.ExecuteScriptAsync(
-                        "JSON.stringify([typeof ModTrace,typeof boot,document.querySelector('#status-chips')?.innerText,document.querySelector('#queue-box')?.textContent,document.querySelector('#toast')?.textContent,window.uiErrors])"));
+                        "JSON.stringify([document.querySelector('#status-chips')?.innerText,document.querySelector('#queue-box')?.textContent,document.querySelector('#toast')?.textContent,window.uiErrors])"));
                     Quit();
                 }
 #endif

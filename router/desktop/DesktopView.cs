@@ -12,7 +12,6 @@ internal sealed class DesktopView : WebView2
         ["/"] = ("index.html", "text/html"),
         ["/ui/desktop.js"] = ("desktop.js", "text/javascript"),
         ["/ui/desktop.css"] = ("desktop.css", "text/css"),
-        ["/ui/app.js"] = ("app.js", "text/javascript"),
         ["/ui/style.css"] = ("style.css", "text/css")
     };
 
