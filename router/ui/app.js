@@ -613,7 +613,7 @@ document.addEventListener('click', async (event) => {
     if (tab.dataset.tab === 'tasks') loadTasks();
     if (tab.dataset.tab === 'visits') loadVisits();
     if (tab.dataset.tab === 'dropzone') loadDropzone();
-    if (tab.dataset.tab === 'settings') loadStatus();
+    if (tab.dataset.tab === 'settings') { loadStatus(); loadPairing(); }
     return;
   }
 
@@ -1011,3 +1011,17 @@ async function boot() {
 }
 
 boot().catch((err) => toast('面板加载失败：' + err.message));
+
+async function loadPairing() {
+  const info = await api('/api/pair/status');
+  $('pair-status').textContent = info.legacy ? '兼容模式 · 首次配对后仅允许已配对扩展连接'
+    : info.paired ? '已配对，有效至 ' + new Date(info.until).toLocaleString() : '需要重新配对';
+}
+$('pair-issue').onclick = async () => {
+  const info = await api('/api/pair/issue', { method: 'POST', body: {} });
+  $('pair-status').textContent = info.ok ? '在扩展中输入 ' + info.code + '（两分钟内有效，配对后旧连接失效）' : info.error;
+};
+$('pair-revoke').onclick = async () => {
+  await api('/api/pair/revoke', { method: 'POST', body: {} });
+  await loadPairing();
+};

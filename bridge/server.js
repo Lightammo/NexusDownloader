@@ -1,5 +1,6 @@
 'use strict';
 
+const pairing = require('../router/services/pairing.js');
 const http = require('node:http');
 const service = require('./service.js');
 const { log } = service;
@@ -10,10 +11,6 @@ function writeJson(res, status, payload) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Private-Network': 'true',
     'Cache-Control': 'no-store'
   });
   res.end(body);
@@ -51,16 +48,8 @@ function listen(port, { integrated = false, download = require('../router/servic
     ['/openConfig', service.openConfig]
   ]);
   const server = http.createServer(async (req, res) => {
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-        'Access-Control-Allow-Private-Network': 'true'
-      });
-      return res.end();
-    }
     try {
+      if (!pairing.authorize(req, res, req.url, writeJson, false)) return;
       if (req.method === 'GET' && req.url === '/ping') {
         return writeJson(res, 200, { ...service.ping(), integrated, desktopQueue: integrated });
       }
@@ -71,7 +60,8 @@ function listen(port, { integrated = false, download = require('../router/servic
       const body = await readBody(req);
       writeJson(res, 200, await handle(body ? JSON.parse(body) : {}));
     } catch (err) {
-      log({ event: 'request-error', route: req.url.split('?')[0], error: err.message });
+      if (err instanceof SyntaxError) err = new Error('invalid JSON body');
+      log({ event: 'request-error', route: routes.has(req.url) ? req.url : 'unknown', error: err.message });
       writeJson(res, 400, { ok: false, error: err.message });
     }
   });

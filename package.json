@@ -1,0 +1,7 @@
+{
+  "name": "modtrace-desktop",
+  "private": true,
+  "scripts": { "typecheck": "tsc --noEmit --strict --target ES2022 --module nodenext extension/lib/protocol.ts" },
+  "dependencies": { "ws": "8.23.4" },
+  "devDependencies": { "typescript": "5.9.3" }
+}

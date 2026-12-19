@@ -71,7 +71,7 @@ async function fixture(t) {
     }
     throw new Error('Startup failure: ' + child.log);
   }
-  return { start, ready, request, downloadDir, collectionRoot, root, env, bridgePort };
+  return { start, ready, request, downloadDir, collectionRoot, root, env, bridgePort, routerPort };
 }
 
 test('desktop owns both ports, uses configured paths and closes both listeners on EOF', { timeout: 15000 }, async t => {
@@ -138,4 +138,25 @@ test('unrelated listener is never treated as the download service', { timeout: 1
   assert.equal((await child.done)[0], 1);
   assert.match(child.log, /occupied/);
   assert.ok(other.listening);
+});
+
+test('one pairing gates both ports, with no secrets in diagnostics', async t => {
+  const { start, ready, request, routerPort, bridgePort, root } = await fixture(t);
+  const child = start('router/server.js', '--desktop');
+  await ready(child);
+  const { origin } = require('../router/services/pairing.js');
+  const { code } = await request('/api/pair/issue', {});
+  const result = await fetch('http://127.0.0.1:' + routerPort + '/api/pair/exchange', {
+    method: 'POST', headers: { origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ code })
+  });
+  const { token } = await result.json();
+  assert.equal(token.length, 64);
+  for (const endpoint of [bridgePort + '/ping', routerPort + '/api/status']) {
+    const url = 'http://127.0.0.1:' + endpoint;
+    assert.equal((await fetch(url, { headers: { origin } })).status, 401);
+    assert.equal((await fetch(url, { headers: { origin, 'X-ModTrace-Token': token } })).status, 200);
+  }
+  await request('/api/pair/revoke', {});
+  const log = child.log + fs.readFileSync(path.join(root, 'bridge.log'), 'utf8');
+  assert.ok(!log.includes(token) && !log.includes(code));
 });

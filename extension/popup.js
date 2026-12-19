@@ -242,32 +242,6 @@ async function openConfigFile() {
   button.textContent = '打开中…';
 
   let res = await send({ type: 'nd:openConfig' });
-  // If the extension worker was loaded before nd:openConfig existed, fall back
-  // to the bridge directly so the button still works without a worker reload.
-  const staleWorker = !res || /Receiving end|message port|Could not establish/i.test((res && res.error) || '');
-  if (staleWorker) {
-    try {
-      const response = await fetch('http://127.0.0.1:38765/openConfig', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-        cache: 'no-store'
-      });
-      let data = null;
-      try {
-        data = await response.json();
-      } catch (_) {
-        data = null;
-      }
-      if (!response.ok || !data || !data.ok) {
-        res = { ok: false, error: (data && data.error) || 'HTTP ' + response.status };
-      } else {
-        res = data;
-      }
-    } catch (err) {
-      res = { ok: false, error: (err && err.message) || '本地桥接未响应' };
-    }
-  }
 
   button.disabled = false;
   button.textContent = label;
@@ -361,3 +335,9 @@ document.addEventListener('DOMContentLoaded', () => {
   renderEvents([]);
   refreshStatus();
 });
+
+$('pairBtn').onclick = async () => {
+  const result = await send({ type: 'nd:pair', code: $('pairCode').value.trim() });
+  $('pairCode').value = '';
+  $('pairMsg').textContent = result?.ok ? '已配对' : result?.error || '桌面应用未连接';
+};

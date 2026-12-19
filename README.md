@@ -80,7 +80,9 @@ Invoke-RestMethod http://127.0.0.1:38765/ping
 
 ## 打开桌面资源库
 
-双击 [ModTrace.cmd](ModTrace.cmd)，或运行下面的命令。首次构建需要 .NET 8 SDK 和 NuGet 网络访问，运行需要 .NET 8 桌面运行时、WebView2 Runtime 和支持 `node:sqlite` 的 Node.js。仓库中的 Node 脚本无需 `npm install`。
+双击 [ModTrace.cmd](ModTrace.cmd)，或运行下面的命令。首次构建需要 .NET 8 SDK 和 NuGet 网络访问，运行需要 .NET 8 桌面运行时、WebView2 Runtime 和支持 `node:sqlite` 的 Node.js。运行 `npm ci` 可启用 WebSocket 队列通知和开发测试。未安装时使用 HTTP 轮询。
+
+在桌面「设置 → 生成配对码」取得 8 位数字，两分钟内在扩展弹窗「配对桌面应用」中输入。首次配对前兼容原扩展，配对后只接受已配对扩展的浏览器请求。每次配对替换原连接，30 天后失效。撤销后需重新配对。升级时请同时退出旧版独立 Bridge、更新桌面和重新加载扩展。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\router\start.ps1

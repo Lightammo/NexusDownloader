@@ -26,7 +26,7 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 - 数据目录：`router/data/`（DB、配置、Dropzone 状态、简介图缓存），已 gitignore。
 - 桌面窗口使用 WinForms 和 WebView2，首次构建需要 .NET 8 SDK 和 NuGet。关闭窗口收起到托盘，重复启动恢复窗口。托盘右键「退出」会一并停止它启动的服务。手动启动的独立服务会保留。
 - 运行 `router/uninstall.ps1` 可停止服务并移除旧启动项，保留数据。
-- **v2→v3 迁移**，首次启动先保存 `modtrace.db.pre-v3.<时间>.bak`，随后在事务中添加下发尝试表和索引。程序拒绝打开比自身更新的数据库版本。
+- **v2→v5 迁移**，首次启动先保存 `modtrace.db.pre-v5.<时间>.bak`，随后在事务中添加下发尝试、暂存校验字段、队列任务与冷却时钟。程序拒绝打开比自身更新的数据库版本。
 - **v1→v2 迁移**：首次启动会把旧库自动升级为游戏键模型，并在同目录留 `modtrace.db.pre-v2.<时间>.bak`。
   回滚前先退出 Router，保留现有目录。将备份复制到单独目录后以 `modtrace.db` 打开，不要混用其他库的 WAL 或 SHM。
 - 迁移只改索引/任务/标签，**不动任何源归档文件**。
@@ -52,7 +52,7 @@ powershell -ExecutionPolicy Bypass -File .\router\start.ps1
 
 ---
 
-## 2. 数据模型（schema v3）
+## 2. 数据模型（schema v5）
 
 | 表 | 主键 | 作用 |
 |---|---|---|

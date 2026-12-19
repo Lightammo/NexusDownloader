@@ -1123,10 +1123,15 @@
 
   // Any open Nexus page can fulfill a short-lived lease. Ordering, cooldown and
   // concurrency all belong to the desktop, including when several tabs poll.
+  let claimTimer, claiming = false;
   async function resolveNext() {
+    if (claiming) return;
+    clearTimeout(claimTimer);
+    claiming = true;
     let delay = 15000;
     try {
       if (!settings.enabled) return;
+      /** @type {import('./lib/protocol').ClaimReply} */
       const reply = await sendMessage({ type: 'nd:queueClaim' });
       if (!reply || !reply.ok) return;
       const job = reply.job;
@@ -1145,7 +1150,8 @@
       } });
       if (result.code === 'challenge') show({ ok: false, text: '请完成 Nexus 验证，然后在桌面下载任务中点继续。' });
     } finally {
-      if (chrome.runtime?.id) setTimeout(resolveNext, delay);
+      claiming = false;
+      if (chrome.runtime?.id) claimTimer = setTimeout(resolveNext, delay);
     }
   }
 
@@ -1157,6 +1163,10 @@
 
     try {
       chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+        if (message.type === 'nd:queueWake' && location.hostname === 'www.nexusmods.com' && window.top === window) {
+          resolveNext();
+          return false;
+        }
         if (!message || message.type !== 'nd:challengeProbe') return false;
         try {
           sendResponse(probeChallengeDocument());

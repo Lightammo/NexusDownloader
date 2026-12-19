@@ -5,6 +5,7 @@
  * Desktop mode hosts the download adapter alongside the library API.
  */
 
+const pairing = require('../router/services/pairing.js');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -79,10 +80,6 @@ function writeJson(res, status, payload) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Private-Network': 'true',
     'Cache-Control': 'no-store'
   });
   res.end(body);
@@ -107,7 +104,7 @@ function readBody(req) {
       try {
         resolve(JSON.parse(raw));
       } catch (err) {
-        reject(new Error('invalid JSON body: ' + err.message));
+        reject(new Error('invalid JSON body'));
       }
     });
     req.on('error', reject);
@@ -139,25 +136,16 @@ function buildGames(rows, names) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', 'http://localhost');
-  const route = url.pathname;
-
-  if (route.startsWith('/api/queue') && req.headers.origin &&
-      !/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin) &&
-      req.headers.origin !== 'http://' + cfg.HOST + ':' + cfg.PORT) {
-    return writeJson(res, 403, { ok: false, error: 'Origin not allowed' });
-  }
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Allow-Private-Network': 'true'
-    });
-    return res.end();
-  }
-
   try {
+    const url = new URL(req.url || '/', 'http://localhost');
+    const route = url.pathname;
+    if (!pairing.authorize(req, res, route, writeJson, true)) return;
+    if (req.method === 'GET' && route === '/api/pair/status') return writeJson(res, 200, pairing.status());
+    if (req.method === 'POST') {
+      if (route === '/api/pair/issue') return writeJson(res, 200, pairing.issue());
+      if (route === '/api/pair/revoke') return writeJson(res, 200, pairing.revoke());
+      if (route === '/api/pair/exchange') return writeJson(res, 200, pairing.exchange((await readBody(req)).code));
+    }
     // cached public mod thumbnails (downloaded once, served from local disk)
     if (req.method === 'GET' && route.startsWith('/api/meta/image/')) {
       const name = route.slice('/api/meta/image/'.length);
@@ -406,7 +394,9 @@ const server = http.createServer(async (req, res) => {
         ['/api/queue/result', queue.resolve], ['/api/queue/control', queue.control]
       ]).get(route);
       if (!handle || bridge.mode() !== 'integrated') return writeJson(res, 409, { ok: false, error: '需要集成模式' });
-      return writeJson(res, 200, await handle(await readBody(req)));
+      const result = await handle(await readBody(req));
+      if (result.ok && (handle === queue.enqueue || handle === queue.control)) pairing.wake();
+      return writeJson(res, 200, result);
     }
     if (req.method === 'POST' && route === '/api/tasks/control') {
       return writeJson(res, 200, fileTasks.control(await readBody(req)));
@@ -536,6 +526,8 @@ const server = http.createServer(async (req, res) => {
     return writeJson(res, 400, { ok: false, error: message });
   }
 });
+
+pairing.attach(server);
 
 // Bounded polling of specific pending files. No watcher, no full-disk scan.
 // A verified replacement must be finalized even if library monitoring is paused.

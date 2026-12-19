@@ -161,7 +161,7 @@ Chrome/Edge (MV3)
 |---|---|
 | `router/server.js` | HTTP API + 有界轮询；启动时迁移/合并/建标签 |
 | `router/desktop/` | WinForms 窗口、托盘、Router 进程管理。WebView2 从程序目录读取 UI，API 请求使用本机端口 |
-| `router/db.js` | schema v3（游戏键、文件任务、合集标签和下发尝试）与升级迁移（VACUUM INTO 备份） |
+| `router/db.js` | schema v5（游戏键、文件任务、合集标签、下发尝试和队列）与升级迁移（VACUUM INTO 备份） |
 | `router/lib/core.js` | 纯函数：`resourceKey` / `gameMatch` / `dedupeIndex` / `compareManifest` |
 | `router/lib/links.js` | Collection 标签读写（`collection_file_links`） |
 | `router/lib/bridge-client.js` | 只读调用桥接 `/ping`、`/check`、`/idmHistory` |

@@ -52,6 +52,7 @@ function reloadConfig() {
 }
 
 function log(entry) {
+  if (entry.error) entry = { ...entry, error: String(entry.error).replace(/https?:\/\/\S+/gi, '[URL]') };
   const line = JSON.stringify(Object.assign({ at: new Date().toISOString() }, entry)) + '\n';
   try {
     fs.appendFileSync(LOG_FILE, line, 'utf8');

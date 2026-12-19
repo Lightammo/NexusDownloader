@@ -44,6 +44,7 @@ test('new desktop records once, legacy bridge still gets a side-channel report',
       assert.equal(storage.events[0].message, 'old');
       assert.equal(storage.settings.browseTracking, false);
       assert.ok((await send(type)).ok);
+      await new Promise(resolve => setImmediate(resolve)); // fire-and-forget legacy report reads pairing state first
       assert.deepEqual(requests.map(req => req.route),
         recorded ? ['/download'] : ['/download', '/api/index/note-dispatched']);
       assert.equal(requests[0].modId, '2');

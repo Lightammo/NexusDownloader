@@ -1,0 +1,56 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { once } = require('node:events');
+const WebSocket = require('ws');
+
+test('pairing expires, rotates and revokes credentials on both transports', { timeout: 6000 }, async t => {
+  const root = process.env.MODTRACE_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-auth-'));
+  const pairing = require('../router/services/pairing.js');
+  const { origin } = pairing;
+  const server = http.createServer((req, res) => {
+    const reply = (_, status) => { res.writeHead(status); res.end(); };
+    if (pairing.authorize(req, res, req.url, reply, true)) reply(res, 200);
+  });
+  pairing.attach(server);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const host = '127.0.0.1:' + server.address().port;
+  t.after(() => { server.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const request = async (headers, route = '/api/status') =>
+    (await fetch('http://' + host + route, { headers })).status;
+  assert.equal(await request({ origin }), 200);
+  assert.equal(await request({ origin: 'https://example.org' }), 403);
+  assert.equal(await request({ origin }, '/api/exit'), 403);
+  assert.equal(await request({ origin }, '/api/pair/issue'), 403);
+  assert.equal(await request({ origin: 'chrome-extension://' + 'a'.repeat(32) }), 403);
+  assert.equal(pairing.exchange(pairing.issue(1000).code, 121000).ok, false);
+  const first = pairing.issue();
+  for (let i = 0; i < 5; i++) pairing.exchange('wrong');
+  assert.equal(pairing.exchange(first.code).ok, false);
+  const expired = pairing.exchange(pairing.issue(1000).code, 1001);
+  const headers = token => ({ origin, 'x-modtrace-token': token });
+  assert.equal(await request(headers(expired.token)), 401);
+  const { code } = pairing.issue();
+  const { token } = pairing.exchange(code);
+  assert.equal(pairing.exchange(code).ok, false);
+  assert.equal(await request(headers(token)), 200);
+  assert.equal(await request({ origin }), 401);
+  assert.ok(!fs.readFileSync(path.join(root, 'pairing.json'), 'utf8').includes(token));
+  const socket = new WebSocket('ws://' + host + '/api/events/ws', { origin });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  socket.send(token);
+  assert.equal(String((await once(socket, 'message'))[0]), 'ready');
+  pairing.wake();
+  assert.equal(String((await once(socket, 'message'))[0]), 'queue');
+  pairing.revoke();
+  await once(socket, 'close');
+  assert.equal(await request(headers(token)), 401);
+  assert.equal(await request({ origin }), 401);
+  assert.equal(await request({ origin: 'http://' + host }), 200);
+});

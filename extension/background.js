@@ -70,6 +70,40 @@ async function addEvent(event) {
 
 /** ModTrace router calls fail silently: the existing download flow never waits
  *  for the router and never reports its absence outside the popup. */
+let queueSocket;
+let nextConnect = 0;
+async function localHeaders(options) {
+  options.redirect = 'error';
+  options.headers['X-ModTrace-Version'] = '2';
+  const { desktopToken } = await chrome.storage.local.get('desktopToken');
+  if (desktopToken) options.headers['X-ModTrace-Token'] = desktopToken;
+}
+
+function subscribe(token) {
+  if (!token || queueSocket || Date.now() < nextConnect || typeof WebSocket === 'undefined') return;
+  nextConnect = Date.now() + 30000;
+  const socket = new WebSocket(ROUTER_URL.replace('http:', 'ws:') + '/api/events/ws');
+  queueSocket = socket;
+  socket.onopen = () => socket.send(token);
+  socket.onclose = () => { if (socket === queueSocket) queueSocket = null; };
+  socket.onmessage = async ({ data }) => {
+    if (data !== 'queue') return;
+    const tabs = await chrome.tabs.query({ url: 'https://www.nexusmods.com/*' });
+    for (const tab of tabs) chrome.tabs.sendMessage(tab.id, { type: 'nd:queueWake' }).catch(() => {});
+  };
+}
+
+async function pair(code) {
+  const reply = await callRouter('/api/pair/exchange', { code });
+  if (!reply.ok || !reply.data.token) return { ok: false, error: reply.data.error || '无法配对，请检查桌面版本' };
+  await chrome.storage.local.set({ desktopToken: reply.data.token });
+  if (queueSocket) queueSocket.close();
+  queueSocket = null;
+  nextConnect = 0;
+  subscribe(reply.data.token);
+  return { ok: true };
+}
+
 async function callRouter(pathname, body, timeoutMs) {
   const options = {
     method: body === undefined ? 'GET' : 'POST',
@@ -81,6 +115,7 @@ async function callRouter(pathname, body, timeoutMs) {
     options.body = JSON.stringify(body);
   }
   try {
+    await localHeaders(options);
     const response = await fetch(ROUTER_URL + pathname, options);
     const data = await response.json();
     if (!response.ok && data && !data.error) data.error = 'HTTP ' + response.status;
@@ -102,6 +137,7 @@ async function callBridge(pathname, body) {
   }
 
   try {
+    await localHeaders(options);
     const response = await fetch(BRIDGE_URL + pathname, options);
     const data = await response.json();
     if (!response.ok && data && !data.error) data.error = 'HTTP ' + response.status;
@@ -836,9 +872,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     // collections
     // -----------------------------------------------------------------------
 
+    case 'nd:pair':
+      if (_sender.tab) return false;
+      pair(message.code).then(sendResponse).catch(() => sendResponse({ ok: false, error: '配对失败' }));
+      return true;
+
     case 'nd:queueSubmit':
     case 'nd:queueClaim':
     case 'nd:queueResult': {
+      if (message.type === 'nd:queueClaim') chrome.storage.local.get('desktopToken').then(data => subscribe(data.desktopToken));
       const route = { 'nd:queueSubmit': 'submit', 'nd:queueClaim': 'claim', 'nd:queueResult': 'result' }[message.type];
       callRouter('/api/queue/' + route, message.body || {}, 12000)
         .then(res => sendResponse(res.data || { ok: false, offline: true }));
