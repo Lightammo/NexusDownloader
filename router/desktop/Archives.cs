@@ -30,7 +30,8 @@ internal sealed partial class Router
                 matched++;
                 var game = Text(One("SELECT game_domain FROM game_meta WHERE game_id=$0", match.Groups[1].Value), "game_domain");
                 if (game != "" && Game(rows[0]) != "" && Game(rows[0]) != game) continue;
-                updated += Run("UPDATE file_index SET official_mod_id=$3 WHERE " + Key + " AND official_mod_id=''", Game(rows[0]), Mod(rows[0]), FileId(rows[0]), match.Groups[2].Value);
+                updated += Run("UPDATE assets SET decision='candidate',game_domain=$1,mod_id=$2,evidence='IDM 历史',confidence=55 WHERE path=$0 AND decision='unknown'",
+                    Text(rows[0],"path"),game,match.Groups[2].Value);
             }
             return new { ok = true, records = records.Length, matched, updated };
         }
@@ -42,25 +43,22 @@ internal sealed partial class Router
                 try
                 {
                     scanned++;
-                    var (text, ext, cover) = InspectArchive(Text(row, "path"));
+                    var (text, _, cover) = InspectArchive(Text(row, "path"));
                     if (text == "" && cover == null) continue;
                     string Field(string key) => Regex.Match(text, @"(?im)^[ \t]*(?:" + key + @")[ \t]*[=:][ \t]*([^\r\n]+)").Groups[1].Value.Trim();
                     enriched += Run("""
                         UPDATE file_index SET mod_name=coalesce(nullif($3,''),mod_name),author=coalesce(nullif($4,''),author),
                         version=coalesce(nullif($5,''),version) WHERE game_domain=$0 AND mod_id=$1 AND file_id=$2
                         """, Game(row), Mod(row), FileId(row), Field("nameasbundle|name|mod name"), Field("author"), Field("version|mod version"));
-                    var path = "";
                     if (cover != null)
                     {
-                        path = ImagePath(Identity(row), ext);
-                        File.WriteAllBytes(path, cover);
-                        images++;
+                        var image = CacheCover(cover);
+                        images += Run("""
+                            INSERT INTO asset_media(path,image,source,state,updated) VALUES($0,$1,'归档','ready',$2)
+                            ON CONFLICT(path) DO UPDATE SET image=$1,source='归档',state='ready',error='',updated=$2
+                            WHERE source<>'Nexus'
+                            """, Text(row,"path"), image, Now);
                     }
-                    Run("""
-                        INSERT INTO mod_meta(mod_id,game_id,game_domain,image_path,summary,game_name) VALUES($0,$1,$2,$3,$4,$5)
-                        ON CONFLICT(mod_id,game_id) DO UPDATE SET image_path=coalesce(nullif($3,''),image_path),
-                        summary=coalesce(nullif($4,''),summary),game_name=coalesce(nullif($5,''),game_name)
-                        """, Mod(row), "local-" + Game(row), Game(row), path, Field("description"), Field("game"));
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
             }

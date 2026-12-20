@@ -218,7 +218,8 @@ async function manualSend() {
   button.textContent = '发送中…';
   setInlineMsg('manualMsg', '', true);
 
-  const res = await send({ type: 'nd:manual', url, filename });
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  const res = await send({ type: 'nd:manual', url, filename, referrer: tab?.url });
 
   button.disabled = false;
   button.textContent = '发送';

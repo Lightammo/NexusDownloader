@@ -1148,6 +1148,7 @@
         id: job.id, lease: job.lease, url: result.url, code: result.code,
         retryAfterSeconds: result.retryAfterSeconds
       } });
+      if (result.code === 'requires_login') show({ ok: false, text: '请登录 Nexus，然后在桌面下载任务中点继续。' });
       if (result.code === 'challenge') show({ ok: false, text: '请完成 Nexus 验证，然后在桌面下载任务中点继续。' });
     } finally {
       claiming = false;

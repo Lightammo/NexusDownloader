@@ -153,6 +153,8 @@ test('describeResponseError extracts JSON message and detects Cloudflare', () =>
 });
 
 test('filenameFromPayload prefers the real archive name', () => {
+  assert.equal(U.filenameFromPayload({ name: 'Content Patcher 2.9.1' }, 'https://files.nexus-cdn.com/Name.zip'), 'Name.zip');
+  assert.equal(U.filenameFromPayload({ name: 'Content Patcher 2.9.1' }, 'https://files.nexus-cdn.com/uuid'), '');
   assert.equal(
     U.filenameFromPayload({ fileName: 'My Mod-1.2.zip', name: 'Main File' }, 'https://files.nexus-cdn.com/uuid'),
     'My Mod-1.2.zip'

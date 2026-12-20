@@ -1,0 +1,23 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(require.resolve('../extension/background.js'), 'utf8');
+const tab = { url: 'https://www.nexusmods.com/demo/mods/42?file_id=3' };
+const env = { URL, chrome: { tabs: { get: async () => tab, query: async () => [tab] } } };
+vm.runInNewContext(source.slice(source.indexOf('function pageContext('),source.indexOf('async function handleCreated(')),env);
+(async () => {
+  const page = env.pageContext(tab.url+'&token=PRIVATE');
+  assert.equal(page.fileId,'3');
+  assert.equal(page.modId,'42');
+  assert.equal(page.gameDomain,'demo');
+  assert.equal(page.referrer,'https://www.nexusmods.com/demo/mods/42');
+  assert.equal(env.pageContext(tab.url+'&file_id=4').fileId,'');
+  assert.equal(env.pageContext('https://example.org/demo/mods/42?file_id=3').modId,undefined);
+  const list = env.pageContext('https://www.nexusmods.com/games/demo/collections/abc/revisions/7');
+  assert.equal(list.collectionId,'abc');
+  assert.equal(list.revision,7);
+  assert.equal((await env.downloadContext({tabId:1})).fileId,'');
+  assert.equal((await env.downloadContext({referrer:'https://www.nexusmods.com/'})).fileId,'');
+  assert.equal((await env.downloadContext({tabId:1,referrer:'https://www.nexusmods.com/demo/mods/21?file_id=2'})).fileId,'2');
+  console.log('Page context checks passed');
+})().catch(e => { console.error(e); process.exitCode=1; });

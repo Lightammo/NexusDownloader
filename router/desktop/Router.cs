@@ -18,7 +18,8 @@ internal sealed partial class Router(int port) : IDisposable
 #if UI_SMOKE
     public static readonly string Root = Path.GetFullPath("router");
 #else
-    public static readonly string Root = Packaged ? AppContext.BaseDirectory : Path.GetFullPath("../../../../", AppContext.BaseDirectory);
+    public static readonly string Root = Packaged ? AppContext.BaseDirectory :
+        Environment.GetEnvironmentVariable("MODTRACE_DEV_ROOT") ?? Path.GetFullPath("../../../../", AppContext.BaseDirectory);
 #endif
     public static readonly string DataDir = Path.GetFullPath(Environment.GetEnvironmentVariable("MODTRACE_DATA_DIR") ??
         (Packaged ? Path.Combine(Root, "..", "ModTraceData") : Path.Combine(Root, "data")));
@@ -91,7 +92,7 @@ internal sealed partial class Router(int port) : IDisposable
             store.Migrate();
             db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
             db.Open();
-            if (Num(One("PRAGMA user_version"), "user_version") != 5) throw new InvalidDataException("无法识别数据库版本");
+            if (Num(One("PRAGMA user_version"), "user_version") != 6) throw new InvalidDataException("无法识别数据库版本");
             Run("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000");
             settings = Load(Path.Combine(DataDir, "config.json"));
             Reload();
@@ -116,6 +117,8 @@ internal sealed partial class Router(int port) : IDisposable
                 try
                 {
                     Reconcile();
+                    if (!caring && One("SELECT 1 FROM assets WHERE queued=1 LIMIT 1") != null)
+                        StartCare(!dry && !Flag(settings,"paused") && Environment.GetEnvironmentVariable("MODTRACE_TEST") != "1", true);
                     if (!Flag(settings, "paused") && Now >= nextCheck)
                     {
                         nextCheck = Now + 30000;

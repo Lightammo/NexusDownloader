@@ -6,10 +6,10 @@ export interface Group { id:string; name:string; total:number; revision:number }
 export interface Archive {
   gameDomain:string;gameName:string;mod_id:string;file_id:string;filename:string;mod_name:string;size:number
   path:string;paths?:string[];copies:number;status:string;sourceCollections:Group[];version:string;author:string
-  downloaded_at:number;image?:string;summary?:string;official_mod_id?:string;official_file_id?:string;mod_page?:string
+  identityState?:string;evidence?:string;downloaded_at:number;image?:string;summary?:string;official_mod_id?:string;official_file_id?:string;mod_page?:string
   sizeCheck?:{verdict:string;nexus_bytes:number};integrity?:{label:string}
 }
-type Status = {paused:boolean;browseTracking:boolean;version:string}
+type Status = {issues?:number;paused:boolean;browseTracking:boolean;version:string}
 export async function api<T=unknown>(route:string,body?:unknown,method=body===undefined?'GET':'POST'):Promise<T> {
   const response=await fetch('/api/'+route,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   const data=await response.json()

@@ -88,6 +88,9 @@ internal sealed partial class Router
                 fileId,
                 filename = Clean(Required(Filename(item))),
                 subdir,
+                collectionId = Folder(b),
+                revision = Num(b, "revision"),
+                source = "queue",
                 gap = Math.Clamp(Num(b, "gapSeconds", 5), 2, 600) * 1000,
                 limit = Math.Clamp(Num(b, "limit", 2), 1, 5),
                 modName = Text(item, "modName"),
@@ -127,12 +130,12 @@ internal sealed partial class Router
         var row = One("SELECT * FROM queue_jobs WHERE id=$0 AND lease=$1 AND state='resolving' AND until_ms>$2", id, Text(b, "lease"), Now);
         if (row == null) return new { ok = false, stale = true, error = "任务已暂停、取消或租约过期" };
         var item = JsonNode.Parse(Text(row, "payload"))!.AsObject();
-        if (Text(b, "url") == "")
+        if (Text(b, "url") == "" || Text(b, "code") is "requires_login" or "login" or "challenge")
         {
             switch (Text(b, "code"))
             {
                 case "offline": SetJob(id, "queued", "等待浏览器连接", Now + 2000); break;
-                case "challenge": case "login": SetJob(id, "verification", "请在 Nexus 完成验证"); break;
+                case "challenge": case "login": case "requires_login": SetJob(id, "verification", "请在 Nexus 完成验证"); break;
                 case "rate_limited":
                     var strike = Math.Min(6, Num(One("SELECT strike FROM queue_clock"), "strike") + 1);
                     var until = Now + Math.Clamp(Num(b, "retryAfterSeconds"), 30L << (int)(strike - 1), 3600) * 1000;

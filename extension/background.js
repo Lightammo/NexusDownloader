@@ -204,7 +204,7 @@ function composeFileName(file) {
   const name = String(file.name || '').trim();
   const extension = String(file.detectedFileExtension || '').replace(/^\.+/, '');
   if (!name) return '';
-  if (!extension) return name;
+  if (!extension) return /\.(zip|7z|rar|fomod)$/i.test(name) ? name : '';
   if (name.toLowerCase().endsWith('.' + extension.toLowerCase())) return name;
   return name + '.' + extension;
 }
@@ -481,6 +481,7 @@ async function collectionSend(input) {
     onExisting, exactBytes: input.exactBytes,
     modId: input.modId, fileId: input.fileId, gameDomain: input.gameDomain, version: input.version,
     referrer: String((input && input.referrer) || ''),
+    collectionId: input.collectionId, revision: input.revision,
     source: 'collection'
   });
 
@@ -683,6 +684,41 @@ chrome.downloads.onCreated.addListener((item) => {
   });
 });
 
+function pageContext(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port || !['www.nexusmods.com','nexusmods.com'].includes(u.hostname)) return {};
+    const mod = u.pathname.match(/^\/([\w-]+)\/mods\/([1-9]\d*)\/?$/i);
+    const list = u.pathname.match(/^\/(?:games\/)?([\w-]+)\/collections\/([\w-]+)(?:\/revisions\/(\d+))?\/?$/i);
+    if (!mod && !list) return {};
+    const referrer = u.origin + u.pathname;
+    if (list) return { referrer, gameDomain:list[1], collectionId:list[2], revision:Number(list[3] || 0) };
+    const ids = u.searchParams.getAll('file_id');
+    return { referrer, gameDomain:mod[1], modId:mod[2],
+      fileId:ids.length === 1 && /^[1-9]\d*$/.test(ids[0]) ? ids[0] : '' };
+  } catch { return {}; }
+}
+
+async function downloadContext(item) {
+  const page = pageContext(item.referrer);
+  if (Number.isInteger(item.tabId) && item.tabId >= 0) {
+    try {
+      const tab = pageContext((await chrome.tabs.get(item.tabId)).url);
+      if (!page.referrer || tab.referrer === page.referrer && !page.fileId) {
+        // A tab can navigate while the browser starts a download.
+        if (!page.referrer) tab.fileId = '';
+        return tab;
+      }
+    } catch { /* tab already closed */ }
+  }
+  if (!page.referrer && /^https:\/\/(www\.)?nexusmods\.com\//i.test(item.referrer || '')) {
+    const [active] = await chrome.tabs.query({active:true, lastFocusedWindow:true}).catch(() => []);
+    const hint = pageContext(active?.url);
+    return { ...hint, fileId: '' };
+  }
+  return page;
+}
+
 async function handleCreated(item) {
   const settings = await getSettings();
   if (!settings.enabled || !settings.autoIntercept) return;
@@ -714,7 +750,8 @@ async function handleCreated(item) {
   const response = await callBridge('/download', {
     url,
     filename,
-    referrer: item.referrer || '',
+    ...await downloadContext(item),
+    exactBytes: item.totalBytes > 0 ? item.totalBytes : 0,
     source: item.byExtensionId ? 'extension' : 'browser'
   });
 
@@ -827,6 +864,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       callBridge('/download', {
         url: String(message.url || ''),
         filename: String(message.filename || ''),
+        ...pageContext(message.referrer || _sender.tab?.url),
+        // A pasted URL need not refer to the file shown in the active tab.
+        fileId: '',
         source: 'manual'
       })
         .then(async (response) => {

@@ -28,11 +28,6 @@ internal sealed partial class Router
             var domain = Game(item) == "" ? game : Game(item);
             var name = Filename(item); var size = Num(item, "exactBytes", Num(item, "sizeInBytes", Num(item, "sizeBytes", Num(item, "size"))));
             var match = One("SELECT * FROM file_index WHERE " + Key, domain, mod, file);
-            if (match == null && name != "")
-            {
-                var candidates = Rows("SELECT * FROM file_index WHERE filename=$0 COLLATE NOCASE AND (game_domain='' OR game_domain=$1) AND ($2=0 OR size=$2)", name, domain, size);
-                if (candidates.Count == 1) match = candidates[0];
-            }
             Run("""
                 INSERT OR REPLACE INTO collection_files(collection_id,collection_name,mod_id,file_id,filename,version,mod_name,updated_at,
                   game_id,game_domain,author,size_bytes,page_url,local_mod_id,local_file_id)
@@ -48,8 +43,9 @@ internal sealed partial class Router
     {
         var rows = Rows("""
             SELECT f.*,i.path,i.size localSize,i.version localVersion FROM collection_files f LEFT JOIN file_index i
-            ON (i.game_domain=f.game_domain OR (i.game_domain='' AND f.local_file_id<>'')) AND
-            i.mod_id=coalesce(nullif(f.local_mod_id,''),f.mod_id) AND i.file_id=coalesce(nullif(f.local_file_id,''),f.file_id)
+            ON i.game_domain=f.game_domain AND i.mod_id=f.mod_id AND i.file_id=f.file_id
+            AND NOT EXISTS(SELECT 1 FROM assets a WHERE a.path=i.path AND
+              (a.decision IN ('unknown','candidate') OR (a.game_domain,a.mod_id,a.file_id)<>(i.game_domain,i.mod_id,i.file_id)))
             WHERE f.collection_id=$0 ORDER BY f.rowid
             """, id);
         return rows.Count != 0 ? rows : Rows("""

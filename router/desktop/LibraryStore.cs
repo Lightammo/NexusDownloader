@@ -20,7 +20,7 @@ internal sealed partial class LibraryStore(string path)
             using var version = connection.CreateCommand();
             version.CommandText = "PRAGMA user_version";
             var schema = Convert.ToInt32(version.ExecuteScalar());
-            if (schema is < 2 or > 5) throw new InvalidDataException();
+            if (schema is < 2 or > 6) throw new InvalidDataException();
             return connection;
         }
         catch { connection.Dispose(); throw; }

@@ -113,7 +113,11 @@ internal sealed partial class Router
             {
                 var file = Path.GetFileName(path);
                 if (!Regex.IsMatch(file, @"^[\w-]+\.(jpg|png|webp|jpeg)$")) { await Reject(404, "无图片"); return; }
-                res.ContentType = "image/" + Path.GetExtension(file)[1..];
+                var cached = new FileInfo(Path.Combine(DataDir, "meta", file));
+                if (!cached.Exists || cached.LinkTarget != null) { await Reject(404, "无图片"); return; }
+                res.Headers.CacheControl = "private, max-age=3600";
+                res.Headers.XContentTypeOptions = "nosniff";
+                res.ContentType = "image/" + Path.GetExtension(file)[1..].Replace("jpg", "jpeg");
                 await res.SendFileAsync(Path.Combine(DataDir, "meta", file)); return;
             }
             object result;
@@ -152,6 +156,7 @@ internal sealed partial class Router
                     bridge = true,
                     paused = Flag(settings, "paused"),
                     browseTracking = Flag(settings, "browseTracking", true),
+                    issues = Num(One("SELECT count(*) n FROM assets WHERE decision IN ('unknown','candidate')"), "n"),
                     indexCount = Num(One("SELECT count(*) n FROM file_index"), "n"),
                     taskCount = Num(One("SELECT count(*) n FROM file_tasks"), "n")
                 };

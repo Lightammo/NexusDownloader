@@ -1,13 +1,30 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { useDesktop } from './store'
+import { onMounted, onUnmounted } from 'vue'
+import { api, useDesktop } from './store'
+import Health from './Health.vue'
 import Library from './Library.vue'
 import Tasks from './Tasks.vue'
 import Visits from './Visits.vue'
 import Collections from './Collections.vue'
 import Settings from './Settings.vue'
 const d=useDesktop()
+let poll=0, lastCompletion=0, checking=false
+async function watchCare(){
+  if(document.hidden||checking)return
+  checking=true
+  try{
+    const p=await api<{completedAt:number;caring:boolean;total:number;failures:number}>('health/progress')
+    if(!p.caring&&p.completedAt>lastCompletion){
+      lastCompletion=p.completedAt
+      d.notify('整理完成，共 '+p.total+' 项，'+p.failures+' 项需复查')
+      await Promise.all([d.refresh(),d.connect()])
+    }
+  }catch{ /* Connection errors are handled by the normal connection check. */ }
+  finally{checking=false}
+}
+onUnmounted(()=>window.clearInterval(poll))
 onMounted(()=>d.run(async()=>{
+  poll=window.setInterval(watchCare,5000)
   await d.connect()
   await d.refresh()
   window.addEventListener('focus',()=>d.run(d.connect))
@@ -24,6 +41,7 @@ onMounted(()=>d.run(async()=>{
     </div>
     <nav id="tabs" aria-label="主导航">
       <button class="tab" data-tab="index" :class="{active:d.tab==='index'}" @click="d.tab='index'"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h4v16H3zM10 4h4v16h-4zM17 5l4 14"/></svg>资源库</button>
+      <button class="tab" data-tab="health" :class="{active:d.tab==='health'}" @click="d.tab='health'"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 3h16v18H4zM7 8l2 2 4-4M7 15l2 2 4-4M14 9h3M14 16h3"/></svg>整理中心</button>
       <button class="tab" data-tab="tasks" :class="{active:d.tab==='tasks'}" @click="d.tab='tasks'"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载任务</button>
       <button class="tab" data-tab="visits" :class="{active:d.tab==='visits'}" @click="d.tab='visits'"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v5h5M3 9a9 9 0 1 1 0 6M12 7v5l3 2"/></svg>浏览记录</button>
       <button class="tab" data-tab="collections" :class="{active:d.tab==='collections'}" @click="d.tab='collections'"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>合集管理</button>
@@ -41,6 +59,7 @@ onMounted(()=>d.run(async()=>{
   </aside>
   <main :aria-busy="!!d.busy">
     <Library v-show="d.tab==='index'" :class="{active:d.tab==='index'}"/>
+    <Health v-if="d.tab==='health'"/>
     <Tasks v-if="d.tab==='tasks'"/>
     <Visits v-if="d.tab==='visits'"/>
     <Collections v-if="d.tab==='collections'||d.tab==='dropzone'" :zone="d.tab==='dropzone'"/>

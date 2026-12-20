@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Http;
-using System.Security.Cryptography;
-using System.Text;
 namespace ModTrace;
 
 internal sealed partial class Router
@@ -8,6 +6,7 @@ internal sealed partial class Router
     private static string Identity(JsonNode item) => Game(item) + "|" + Mod(item) + ":" + FileId(item);
     private object Upsert(JsonObject item, string state)
     {
+        if (!Trusted(item)) throw new ArgumentException("需要明确的 Nexus 身份");
         var game = Game(item); var mod = Required(Mod(item)); var file = Required(FileId(item));
         var path = Text(item, "path");
         var size = Num(item, "size", Num(item, "exactBytes"));
@@ -19,7 +18,7 @@ internal sealed partial class Router
             mod_page=coalesce(nullif(excluded.mod_page,''),mod_page),mod_name=coalesce(nullif(excluded.mod_name,''),mod_name),
             author=coalesce(nullif(excluded.author,''),author),version=coalesce(nullif(excluded.version,''),version),
             path=coalesce(nullif(excluded.path,''),path),status=excluded.status,updated_at=excluded.updated_at
-            """, game, mod, file, Filename(item), size, Text(item, "modPage", "referrer", "mod_page").Split('?')[0], Text(item, "modName", "mod_name"),
+            """, game, mod, file, Filename(item), size, Page(item), Text(item, "modName", "mod_name"),
             Text(item, "author"), Text(item, "version"), Num(item, "downloadedAt", Now), path, state, Now);
         if (path != "" && state == "present") Run("""
             INSERT INTO file_locations(game_domain,mod_id,file_id,path,size,added_at,updated_at)
@@ -31,6 +30,7 @@ internal sealed partial class Router
     }
     private object Index(string? game, IQueryCollection q)
     {
+        var assets = Rows("SELECT * FROM assets LEFT JOIN asset_media USING(path)").ToDictionary(x=>Text(x,"path"),StringComparer.OrdinalIgnoreCase);
         var files = JsonSerializer.SerializeToNode(store.Index())!.AsArray().OfType<JsonObject>().ToList();
         var names = Rows("SELECT game_domain,name FROM game_meta").ToDictionary(Game, x => Text(x, "name"));
         string Name(string g) => names.GetValueOrDefault(g) is { Length: > 0 } n ? n : g == "" ? "未识别游戏" : g;
@@ -63,19 +63,30 @@ internal sealed partial class Router
             if (paths.Length > 1) row["paths"] = JsonSerializer.SerializeToNode(paths);
             row["sizeCheck"] = checks[id].FirstOrDefault()?.DeepClone();
             row["integrity"] = Obj(new { kind = "unchecked", label = "未核对" });
-            if (info == null) continue;
+            var asset = assets.GetValueOrDefault(Text(row,"path"));
+            row["identityState"] = Text(asset,"decision");
+            row["evidence"] = Text(asset,"evidence");
+            if (Text(asset,"author") != "") row["author"] = Text(asset,"author");
+            if (Text(asset,"title") != "") row["mod_name"] = Text(asset,"title");
+            if (Text(asset,"summary") != "") row["summary"] = Text(asset,"summary");
+            if (asset != null && Cover(asset) != "") row["image"] = "/api/meta/image/" + Text(asset,"image");
+            if (asset!=null && Text(row,"image")=="" && info==null && Artwork(asset) is {Length:>0} art)
+                row["image"]="/api/meta/image/"+art;
+            if (Text(asset,"decision") is "unknown" or "candidate") row["sourceCollections"]=new JsonArray();
+            if (Text(asset,"title")!="") row["metadata"]=true;
+            if (info == null || Text(asset,"decision") is "unknown" or "candidate") continue;
             row["metadata"] = true;
-            if (Text(info, "name") != "") row["mod_name"] = Text(info, "name");
+            if (Text(info, "name") != "" && Text(asset,"title")=="") row["mod_name"] = Text(info, "name");
             foreach (var k in new[] { "author", "summary", "game_name", "version" }) if (Text(info, k) != "" && Text(row, k) == "") row[k] = Text(info, k);
             row["mod_version"] = Text(info, "version");
-            if (Text(info, "image_path") != "") row["image"] = "/api/meta/image/" + Path.GetFileName(Text(info, "image_path"));
+            if (Text(row,"image")=="" && File.Exists(Text(info, "image_path"))) row["image"] = "/api/meta/image/" + Path.GetFileName(Text(info, "image_path"));
         }
         return new { ok = true, games, files, collections = Collections() };
     }
     private static bool Archive(string path) => Regex.IsMatch(path, @"\.(zip|rar|7z|fomod)$", RegexOptions.IgnoreCase);
     private object Import()
     {
-        var known = Rows("SELECT * FROM file_locations").ToLookup(x => Text(x, "path"), StringComparer.OrdinalIgnoreCase);
+
         var scanned = 0; var added = 0; var updated = 0; var duplicates = 0;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in new[] { downloads, collections }.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -87,28 +98,16 @@ internal sealed partial class Router
                 var file = new FileInfo(path);
                 if (file.Length == 0) continue;
                 scanned++;
-                var existing = known[path].FirstOrDefault();
-                if (existing != null && Num(existing, "size") == file.Length) continue;
-                var candidates = Rows("SELECT * FROM file_index WHERE filename=$0 COLLATE NOCASE AND size=$1", file.Name, file.Length);
-                var match = existing ?? (candidates.Count == 1 ? candidates[0] : null);
-                var parsed = Regex.Match(file.Name, @"^(.+?)-(\d+)-.*?-(\d{9,})\.\w+$");
-                var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Name.ToLowerInvariant() + "|" + file.Length)))[..20];
-                var item = Obj(new
+                if (Active(new JsonObject(), path) != null) continue;
+                var previous = One("SELECT * FROM assets WHERE path=$0",path);
+                if (previous != null && Text(previous,"stamp") == Stamp(path)) continue;
+                if (previous != null && Num(previous,"size")==file.Length && Text(previous,"stamp")=="")
                 {
-                    gameDomain = Game(match),
-                    modId = match != null ? Mod(match) : parsed.Success ? parsed.Groups[2].Value : "local-" + hash,
-                    fileId = match != null ? FileId(match) : "local-" + hash,
-                    filename = file.Name,
-                    path,
-                    size = file.Length,
-                    modName = parsed.Success ? parsed.Groups[1].Value : "",
-                    downloadedAt = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds()
-                });
-                Upsert(item, "present");
-                var relative = Path.GetRelativePath(collections, path);
-                if (!relative.StartsWith("..") && !Path.IsPathRooted(relative) && relative.Contains(Path.DirectorySeparatorChar))
-                    TaskRow(item, Game(item), "completed", relative.Split(Path.DirectorySeparatorChar)[0]);
-                if (match == null) added++; else if (existing == null) duplicates++; else updated++;
+                    Run("UPDATE assets SET stamp=$1 WHERE path=$0",path,Stamp(path));
+                    continue;
+                }
+                Observe(path);
+                if (previous == null) added++; else updated++;
             }
         }
         return new { ok = true, scanned, added, updated, duplicates, unchanged = added + updated + duplicates == 0 };
@@ -133,9 +132,26 @@ internal sealed partial class Router
         switch (route)
         {
             case "GET /api/index": case "GET /api/games": return Index(game, q);
-            case "POST /api/index/upsert": return Atomic(() => Upsert(b, Text(b, "status") == "pending" ? "pending" : "present"));
-            case "POST /api/index/note-dispatched": return Atomic(() => Upsert(b, "pending"));
+            case "POST /api/index/upsert": return Atomic(() =>
+            {
+                var present = Text(b,"status")!="pending";
+                var result = Upsert(b,present ? "present" : "pending");
+                var localPath = Text(b,"path");
+                if (present && File.Exists(localPath))
+                {
+                    Observe(localPath,b);
+                    Run("UPDATE assets SET queued=0,evidence='显式入库' WHERE path=$0",localPath);
+                }
+                return result;
+            });
+            case "POST /api/index/note-dispatched": return Trusted(b) ? Atomic(() => Upsert(b, "pending")) : new { ok = true, recorded = false };
             case "POST /api/index/verify": return Verify();
+            case "GET /api/health": return Health();
+            case "GET /api/health/progress": return Progress();
+            case "POST /api/health/retry-media": return StartCare(true,mediaOnly:true);
+            case "POST /api/health/run": return StartCare(Flag(b,"online"), hashes:Flag(b,"hashes"));
+            case "POST /api/health/undo": return Undo();
+            case "POST /api/health/confirm": return Confirm(b);
             case "POST /api/index/import-local": return Atomic(Import);
             case "POST /api/index/open-folder":
                 var path = Text(b, "path");
@@ -145,6 +161,8 @@ internal sealed partial class Router
                 return Atomic(() =>
                 {
                     if (Active(b, "") != null) throw new ArgumentException("请等待下发完成");
+                    Run("DELETE FROM asset_media WHERE path IN (SELECT path FROM assets WHERE "+Key+")", Game(b), Mod(b), FileId(b));
+                    Run("DELETE FROM assets WHERE "+Key, Game(b), Mod(b), FileId(b));
                     foreach (var table in new[] { "file_index", "file_locations", "file_tasks", "file_size_checks", "collection_file_links" })
                         Run("DELETE FROM " + table + " WHERE " + Key, Game(b), Mod(b), FileId(b));
                     return Ok;

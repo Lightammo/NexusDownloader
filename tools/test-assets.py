@@ -1,0 +1,168 @@
+"""Windows isolation check. No real IDM, browser, user database, or external requests."""
+import base64
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import urllib.error
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+exe = Path(sys.argv[1]).resolve()
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def run(broken):
+    with tempfile.TemporaryDirectory(dir=root / 'tmp') as folder:
+        data = Path(folder)
+        db = data / 'modtrace.db'
+        downloads = data / 'downloads'
+        downloads.mkdir()
+        cfg = data / 'bridge.json'
+        cfg.write_text(json.dumps(dict(downloadDir=str(downloads), collectionRoot=str(data/'collections'),
+                                       idmPath=str(Path(os.environ['SystemRoot'])/'System32'/'hostname.exe'))))
+        con = sqlite3.connect(db)
+        con.executescript((root/'router/schema.sql').read_text('utf8'))
+        con.executescript('PRAGMA user_version=5; ALTER TABLE download_attempts ADD COLUMN expected INTEGER DEFAULT 0;')
+        if broken:
+            con.execute('CREATE TABLE assets(conflict TEXT)')
+        con.commit()
+        con.close()
+        port, bridge = free_port(), free_port()
+        assert len({port, bridge, 38765, 38766}) == 4
+        env = dict(os.environ, MODTRACE_TEST='1', MODTRACE_HEADLESS='1', MODTRACE_DATA_DIR=folder,
+                   MODTRACE_DB_PATH=str(db), NEXUS_BRIDGE_PORT=str(bridge), NEXUS_BRIDGE_DRY_RUN='0',
+                   NEXUS_BRIDGE_CONFIG=str(cfg), NEXUS_BRIDGE_COLLECTION_ROOT=str(data/'collections'))
+        p = subprocess.Popen([exe, str(port)], env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+        def request(route, body=None):
+            url = 'http://127.0.0.1:%d/%s' % (bridge if route=='download' else port, route)
+            req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), {'Content-Type':'application/json'})
+            with opener.open(req, timeout=4) as r:
+                if route.startswith('api/meta/image/'):
+                    assert 'max-age' in r.headers['Cache-Control']
+                    return r.read()
+                result = json.load(r)
+                assert result['ok'], result
+                return result
+        try:
+            if broken:
+                assert p.wait(timeout=15) != 0
+                con = sqlite3.connect(db)
+                assert con.execute('pragma user_version').fetchone()[0]==5
+                assert 'page' not in [r[1] for r in con.execute('pragma table_info(download_attempts)')]
+                assert con.execute('pragma integrity_check').fetchone()[0]=='ok'
+                con.close()
+                print('Rollback passed')
+                return
+            for _ in range(60):
+                try:
+                    assert request('api/status')['pid']==p.pid
+                    break
+                except OSError:
+                    time.sleep(.15)
+            else:
+                raise RuntimeError('No isolated service')
+            backup = sqlite3.connect(next(data.glob('*.pre-v6.*.bak')))
+            assert backup.execute('pragma user_version').fetchone()[0]==5
+            backup.close()
+            buf=io.BytesIO()
+            png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+            with zipfile.ZipFile(buf,'w') as z:
+                z.writestr('modinfo.ini','name=Sample\nauthor=Test')
+                z.writestr('cover.png',png)
+            for name, ids in [('a.zip',dict(gameDomain='demo',modId='5',fileId='7')),('b.zip',{})]:
+                item=dict(filename=name,source='browser',exactBytes=len(buf.getvalue()),collectionId='sample',revision=4,
+                          referrer='https://www.nexusmods.com/demo/mods/5?token=PRIVATE',
+                          url='https://cdn.nexusmods.com/archive.zip?token=PRIVATE',**ids)
+                reply=request('download',item)
+                con=sqlite3.connect(db)
+                record=con.execute('select status,page,revision,collection_id from download_attempts where id=?',(reply['id'],)).fetchone()
+                assert record==('dispatched','https://www.nexusmods.com/demo/mods/5',4,'sample')
+                con.close()
+                (downloads/name).write_bytes(buf.getvalue())
+            request('api/index/verify',{})
+            for _ in range(70):
+                report=request('api/health')
+                if not report['caring'] and len(report['rows'])==2 and all(r['image'] for r in report['rows']):
+                    break
+                time.sleep(.2)
+            a,b=report['rows']
+            assert a['decision']=='confirmed' and b['decision']=='unknown'
+            assert len(request('api/index')['files'])==1
+            assert request('api/meta/image/'+a['image'])==png
+            assert all((downloads/n).read_bytes()==buf.getvalue() for n in ('a.zip','b.zip'))
+            con=sqlite3.connect(db)
+            assert 'PRIVATE' not in '\n'.join(con.iterdump())
+            assert con.execute("select count(*) from download_attempts where status='landed'").fetchone()[0]==2
+            con.close()
+            def repair(route="api/health/run"):
+                request(route,{})
+                for _ in range(100):
+                    r=request('api/health')
+                    if not r['caring']:
+                        return r['rows']
+                    time.sleep(.12)
+                raise RuntimeError('Repair timeout')
+
+            # Lose only a test cache file and recover it from the archive.
+            (data/'meta'/a['image']).unlink()
+            assert '缺少封面' in request('api/health')['rows'][0]['issues']
+            assert repair()[0]['state']=='ready'
+            assert request('api/meta/image/'+a['image'])==png
+            repair('api/health/retry-media')
+            assert request('api/health/progress')['total']==0
+            identity=dict(gameDomain='demo',modId='5',fileId='7')
+            request('api/health/confirm',dict(path=b['path'],**identity))
+            assert all('重复副本' in r['issues'] for r in request('api/health')['rows'])
+            request('api/health/undo',{})
+            assert request('api/health')['rows'][1]['decision']=='unknown'
+            request('api/collections/import',dict(name='Check',slug='check',gameDomain='demo',
+                    items=[dict(filename='b.zip',exactBytes=len(buf.getvalue()),**identity)]))
+            con=sqlite3.connect(db)
+            con.execute("update assets set title='' where path=?",(a['path'],))
+            con.commit()
+            con.close()
+            assert repair()[1]['decision']=='candidate'
+            assert len(request('api/index')['files'])==1
+            # Simulate a later edit, then verify all-or-nothing undo.
+            con=sqlite3.connect(db)
+            con.execute("update assets set title='Edited' where path=?",(a['path'],))
+            con.commit()
+            con.close()
+            try:
+                request('api/health/undo',{})
+                raise AssertionError('Conflicting undo succeeded')
+            except urllib.error.HTTPError as e:
+                assert e.code==400
+            a,b=request('api/health')['rows']
+            assert a['title']=='Edited' and b['decision']=='candidate'
+            with (downloads/'a.zip').open('ab') as f:
+                f.write(b'changed')
+            (downloads/'b.zip').unlink()
+            a,b=request('api/health')['rows']
+            assert '大小不符' in a['issues'] and '文件缺失' in b['issues']
+            print('Cache retry, duplicates, missing file, mismatch, candidates and conflicting undo passed')
+            request('api/exit',{})
+            p.wait(timeout=10)
+            print('Backup, intent, landing, automatic metadata, cover cache and privacy passed')
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+
+run(False)
+run(True)

@@ -64,6 +64,16 @@ try{
   if((Invoke-TestRoute '/api/queue').jobs[0].state -ne 'paused'){throw 'Pause failed'}
   $null=Invoke-TestRoute '/api/queue/control' @{id=$job.id;action='resume'}
   $lease=(Invoke-TestRoute '/api/queue/claim' @{}).job
+  if(!$ExpectedVersion){
+    $null=Invoke-TestRoute '/api/queue/result' @{id=$lease.id;lease=$lease.lease;code='requires_login'}
+    $waiting=(Invoke-TestRoute '/api/queue').jobs[0]
+    if($waiting.state -ne 'verification' -or $waiting.retries -ne 0){throw 'Login consumed retry or dispatched'}
+    $null=Invoke-TestRoute '/api/queue/control' @{id=$waiting.id;action='resume'}
+    Start-Sleep -Seconds 5
+    $again=(Invoke-TestRoute '/api/queue/claim' @{}).job
+    if(!$again.lease -or $again.id -ne $lease.id -or $again.lease -eq $lease.lease){throw 'Cannot reclaim'}
+    $lease=$again
+  }
   $null=Invoke-TestRoute '/api/queue/result' @{id=$lease.id;lease=$lease.lease;url='https://cdn.nexusmods.com/demo.zip'}
   if((Invoke-TestRoute '/api/queue').jobs[0].state -ne 'skipped'){throw 'Dry run failed'}
   $null=Invoke-TestRoute '/api/collections/import' $batch
@@ -99,9 +109,28 @@ try{
       $expected++
     }
     $null=Invoke-TestRoute '/api/index/import-local' @{}
-    $extracted=Invoke-TestRoute '/api/meta/from-archives' @{}
-    if($extracted.enriched -ne $expected){throw "Metadata mismatch: $($extracted.enriched) of $expected"}
-    if(@((Invoke-TestRoute '/api/index').files | Where-Object {$_.mod_name -eq 'TestArchive'}).Count -ne $expected){throw 'Archive metadata not persisted'}
+    $preview=Invoke-TestRoute '/api/health'
+    if($preview.rows.Count -ne $expected -or (Invoke-TestRoute '/api/index').files.Count -ne 1){throw 'Untrusted import'}
+    $null=Invoke-TestRoute '/api/health/run' @{online=$false}
+    for($i=0;$i -lt 80;$i++){
+      Start-Sleep -Milliseconds 150
+      $report=Invoke-TestRoute '/api/health'
+      if(!$report.caring){break}
+    }
+    if(@($report.rows | Where-Object {$_.title -eq 'TestArchive' -and $_.decision -eq 'unknown'}).Count -ne $expected){throw "Archive metadata not persisted $($report.lastError)"}
+    $first=$report.rows[0]
+    $null=Invoke-TestRoute '/api/health/confirm' @{path=$first.path;gameDomain='test';modId='11';fileId='22'}
+    if((Invoke-TestRoute '/api/index').files.Count -ne 2){throw 'Confirmation failed'}
+    $null=Invoke-TestRoute '/api/health/undo' @{}
+    if((Invoke-TestRoute '/api/index').files.Count -ne 1){throw 'Undo failed'}
+    $null=Invoke-TestRoute '/api/health/undo' @{}
+    if((Invoke-TestRoute '/api/health').rows[0].title -or !(Test-Path -LiteralPath $first.path)){throw 'Batch undo failed'}
+    $items=@($report.rows | ForEach-Object { @{path=$_.path;gameDomain='test';modId='55';fileId='66';stamp=$_.stamp} })
+    $null=Invoke-TestRoute '/api/health/confirm' @{items=$items}
+    $copies=@((Invoke-TestRoute '/api/index').files | Where-Object {$_.file_id -eq '66'})
+    if($copies.Count -ne 1 -or $copies[0].copies -ne $expected){throw 'Batch confirmation failed'}
+    $null=Invoke-TestRoute '/api/health/undo' @{}
+    if((Invoke-TestRoute '/api/index').files.Count -ne 1){throw 'Batch identity undo failed'}
     Write-Host "Archive checks passed: $expected"
   }
   Write-Host 'Native API checks passed'

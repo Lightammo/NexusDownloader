@@ -1680,6 +1680,7 @@
           url: result.url,
           filename: item.uri || item.fileName || '',
           subdir: currentSubdir(),
+          collectionId: state.meta?.slug, revision: state.meta?.revision,
           onExisting: options.onExisting,
           exactBytes: item.exactBytes,
           key: item.key,

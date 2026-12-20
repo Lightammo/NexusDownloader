@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>ModTrace.ico</ApplicationIcon>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,7 +17,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
     <Content Include="../generated/desktop.js;../generated/desktop.css" Link="ui/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../ui/*" Link="ui/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../extension/icons/icon128.png" Link="icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="ModTrace.ico" LogicalName="ModTrace.ico" />
   </ItemGroup>
   <!-- The WebView2 package also adds WPF assemblies to WinForms builds. -->
   <Target Name="RemoveUnusedWpfControl" BeforeTargets="ResolveAssemblyReferences">

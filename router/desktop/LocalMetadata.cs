@@ -75,7 +75,7 @@ internal sealed partial class Router
             return ReadLimited(stream, max);
         }
         var candidates = entries.Where(e => e.Value is > 0 and <= 262144)
-            .Where(e => Regex.IsMatch(Path.GetFileName(e.Key), @"^(modinfo\.ini|readme[^.]*\.(md|txt))$", RegexOptions.IgnoreCase))
+            .Where(e => Regex.IsMatch(Path.GetFileName(e.Key), @"^(modinfo\.ini|info\.xml|readme[^.]*\.(md|txt))$", RegexOptions.IgnoreCase))
             .OrderBy(e => !e.Key.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)).ThenBy(e => e.Key.Length).Take(3);
         var text = new StringBuilder();
         foreach (var item in candidates)

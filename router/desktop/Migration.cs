@@ -33,13 +33,13 @@ internal sealed partial class LibraryStore
             command.ExecuteNonQuery();
         }
         var version = Scalar("PRAGMA user_version");
-        if (version > 5) throw new InvalidDataException("数据库版本过高，已停止启动。");
-        if (version == 5) return;
+        if (version > 6) throw new InvalidDataException("数据库版本过高，已停止启动。");
+        if (version == 6) return;
         bool legacy = false;
         if (Scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='file_index'") > 0)
         {
             legacy = Scalar("SELECT count(*) FROM pragma_table_info('file_index') WHERE name='game_domain'") == 0;
-            var backup = path + ".pre-v5." + Guid.NewGuid().ToString("N") + ".bak";
+            var backup = path + ".pre-v6." + Guid.NewGuid().ToString("N") + ".bak";
             using var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backup, Pooling = false }.ToString());
             target.Open();
             db.BackupDatabase(target);
@@ -76,8 +76,35 @@ internal sealed partial class LibraryStore
             }
             Execute("DROP TABLE file_index_v1; DROP TABLE file_aliases_v1");
         }
-        Execute(Script("backfill.sql"));
-        Execute("PRAGMA user_version=5");
+        if (version < 5) Execute(Script("backfill.sql"));
+        Add("download_attempts", "source page collection_id decision");
+        Add("download_attempts", "revision", "INTEGER NOT NULL DEFAULT 0");
+        Execute("""
+            CREATE TABLE assets(
+              path TEXT PRIMARY KEY COLLATE NOCASE, size INTEGER NOT NULL, stamp TEXT DEFAULT '',
+              game_domain TEXT DEFAULT '', mod_id TEXT DEFAULT '', file_id TEXT DEFAULT '',
+              decision TEXT NOT NULL, evidence TEXT DEFAULT '', confidence INTEGER DEFAULT 0,
+              attempt TEXT DEFAULT '', title TEXT DEFAULT '', author TEXT DEFAULT '', summary TEXT DEFAULT '',
+              fingerprint TEXT DEFAULT '', queued INTEGER DEFAULT 0);
+            CREATE INDEX idx_asset_queue ON assets(queued);
+            CREATE INDEX idx_manifest_name ON collection_files(filename COLLATE NOCASE,size_bytes);
+            CREATE INDEX idx_manifest_identity ON collection_files(game_domain,mod_id,file_id);
+            CREATE TABLE asset_media(path TEXT PRIMARY KEY COLLATE NOCASE, kind TEXT DEFAULT 'cover',
+              image TEXT DEFAULT '', source TEXT DEFAULT '', state TEXT DEFAULT 'queued', error TEXT DEFAULT '', updated INTEGER);
+            CREATE TABLE repair_log(seq INTEGER PRIMARY KEY, batch TEXT, entity TEXT, row_id INTEGER, prior TEXT, applied TEXT);
+            INSERT OR IGNORE INTO assets(path,size,game_domain,mod_id,file_id,decision,evidence)
+              SELECT path,size,game_domain,mod_id,file_id,
+                CASE WHEN game_domain='' OR file_id LIKE 'local-%' OR mod_id LIKE 'local-%' THEN 'unknown' ELSE 'legacy' END,
+                '旧索引' FROM file_locations WHERE path<>'';
+            INSERT OR IGNORE INTO assets(path,size,game_domain,mod_id,file_id,decision,evidence)
+              SELECT path,size,game_domain,mod_id,file_id,
+                CASE WHEN game_domain='' OR file_id LIKE 'local-%' OR mod_id LIKE 'local-%' THEN 'unknown' ELSE 'legacy' END,
+                '旧索引' FROM file_index WHERE path<>'' AND status<>'pending';
+            UPDATE assets SET decision='unknown' WHERE path IN
+              (SELECT path FROM file_locations GROUP BY path COLLATE NOCASE HAVING count(*)>1);
+            INSERT INTO asset_media(path) SELECT path FROM assets;
+            """);
+        Execute("PRAGMA user_version=6");
         tx.Commit();
     }
 }

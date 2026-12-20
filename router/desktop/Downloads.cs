@@ -91,6 +91,9 @@ internal sealed partial class Router
         if (Game(b) == "" || Mod(b) == "" || FileId(b) == "") return false;
         var row = One("SELECT path FROM file_index WHERE " + Key + " AND status='present'", Game(b), Mod(b), FileId(b));
         var file = Text(row, "path");
+        var asset = One("SELECT * FROM assets WHERE path=$0",file);
+        if (asset != null && (!Known(asset) || Identity(asset)!=Identity(b) ||
+            Text(asset,"stamp")!="" && (!File.Exists(file) || new FileInfo(file).LinkTarget!=null || Stamp(file)!=Text(asset,"stamp")))) return false;
         return File.Exists(file) && new FileInfo(file).Length is var size && size > 0 && (Num(b, "exactBytes") == 0 || size == Num(b, "exactBytes"));
     }
     private object Bridge(string route, JsonObject b)
@@ -165,6 +168,10 @@ internal sealed partial class Router
         var exists = File.Exists(target);
         var replace = Text(item, "onExisting") == "replace";
         var game = Game(item); var mod = Mod(item); var file = FileId(item);
+        // Keep incomplete identities as hints, never persist arbitrary URL-like values.
+        if (!Regex.IsMatch(game,"^[a-z0-9_-]{2,64}$")) game="";
+        if (!Regex.IsMatch(mod,"^[1-9][0-9]{0,15}$")) mod="";
+        if (!Regex.IsMatch(file,"^[1-9][0-9]{0,15}$")) file="";
         if (exists && !replace)
         {
             if (expected > 0 && new FileInfo(target).Length != expected) throw new ArgumentException("同名文件大小冲突，已保留原文件");
@@ -186,13 +193,16 @@ internal sealed partial class Router
                 INSERT INTO download_attempts(id,game_domain,mod_id,file_id,target,status,created_at,updated_at,stage,original,expected)
                 VALUES($0,$1,$2,$3,$4,'starting',$5,$5,$6,$7,$8)
                 """, id, game, mod, file, target, Now, stage, original, expected);
+            Run("UPDATE download_attempts SET source=$1,page=$2,collection_id=$3,revision=$4,decision=$5 WHERE id=$0",
+                id, Text(item,"source") is "queue" or "collection" or "browser" or "extension" or "manual" or "page-click" ? Text(item,"source") : "bridge",
+                Page(item), CleanTag(item), Num(item,"revision"), Trusted(item) ? "confirmed" : "unknown");
             if (job != 0 && Run("UPDATE queue_jobs SET state='sent',lease='',attempt_id=$1 WHERE id=$0 AND state='resolving'", job, id) != 1) throw new ArgumentException("租约过期");
             return true;
         });
         int pid;
         try { pid = Idm.Launch(new(idm, url, dir, filename, silent, exists, stage, id)); }
         catch { Finish(id, "failed", "无法启动 IDM"); throw; }
-        var recorded = mod != "" && file != "";
+        var recorded = Trusted(item);
         Atomic(() =>
         {
             Run("UPDATE download_attempts SET status='dispatched',updated_at=$1 WHERE id=$0", id, Now);
@@ -233,6 +243,13 @@ internal sealed partial class Router
                     continue;
                 }
                 if (file.LinkTarget != null || expected > 0 && file.Length != expected) throw new ArgumentException("文件大小或类型异常");
+                if (stage == "" && expected <= 0)
+                {
+                    var mark = Stamp(target);
+                    if (mark != Text(row,"probe")) { Run("UPDATE download_attempts SET probe=$1,probed_at=$2 WHERE id=$0",id,mark,Now); continue; }
+                    if (Now - Num(row,"probed_at") < 2000) continue;
+                    using var check = File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read);
+                }
                 if (stage != "")
                 {
                     if (stage != Path.Combine(Path.GetDirectoryName(target)!, ".modtrace-" + id + ".part") || expected <= 0 || Stamp(target) != Text(row, "original")) throw new ArgumentException("原文件已变化，已保留暂存文件");
@@ -247,7 +264,14 @@ internal sealed partial class Router
                 Atomic(() =>
                 {
                     row["filename"] = Path.GetFileName(target); row["path"] = target; row["size"] = file.Length;
-                    if (Mod(row) != "" && FileId(row) != "") Upsert(row, "present");
+                    row["modPage"] = Text(row,"page");
+                    Observe(target, row);
+                    if (Trusted(row))
+                    {
+                        Upsert(row, "present");
+                        var tag = Text(row,"collection_id");
+                        if (tag != "") TaskRow(row, Game(row), "completed", tag);
+                    }
                     Finish(id, "landed"); return true;
                 });
             }

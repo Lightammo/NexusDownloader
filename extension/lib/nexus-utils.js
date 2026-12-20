@@ -238,7 +238,7 @@
       .pop()
       .trim();
     if (!base) return '';
-    if (!/\.[A-Za-z0-9]{1,10}$/.test(base)) return '';
+    if (!/\.[A-Za-z][A-Za-z0-9]{0,9}$|\.7z$/i.test(base)) return '';
     return base;
   }
 

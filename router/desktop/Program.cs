@@ -29,7 +29,7 @@ internal sealed class MainWindow : Form
 {
 
     private readonly DesktopView view = new() { Dock = DockStyle.Fill, Visible = false };
-    private readonly NotifyIcon tray;
+    private readonly TrayIcon tray;
     private readonly RegisteredWaitHandle listener;
     private readonly ToolStripMenuItem pause = new("暂停监控") { Enabled = false };
 
@@ -42,8 +42,8 @@ internal sealed class MainWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(840, 540);
         Size = new Size(1320, 860);
-        using var bitmap = new Bitmap(Path.Combine(AppContext.BaseDirectory, "icon.png"));
-        Icon = Icon.FromHandle(bitmap.GetHicon());
+        using var iconStream = typeof(TrayIcon).Assembly.GetManifestResourceStream("ModTrace.ico")!;
+        Icon = new Icon(iconStream, SystemInformation.IconSize);
         Controls.Add(view);
         Controls.Add(new Label
         {
@@ -84,9 +84,7 @@ internal sealed class MainWindow : Form
             });
             Quit();
         });
-        tray = new NotifyIcon { Icon = Icon, Text = Text, ContextMenuStrip = menu, Visible = true };
-        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Restore(); };
-        _ = Handle;
+        tray = new TrayIcon(this, menu, Restore);
         listener = ThreadPool.RegisterWaitForSingleObject(wake, (_, _) =>
         {
             if (!exiting) BeginInvoke(Restore);
@@ -127,7 +125,7 @@ internal sealed class MainWindow : Form
                             await Task.Delay(100);
                             if (await view.ExecuteScriptAsync("!!document.querySelector('#queue-box article.paused')") == "true")
                             {
-                                foreach (var tab in new[]{"visits","collections","dropzone","settings","index"})
+                                foreach (var tab in new[]{"visits","collections","health","dropzone","settings","index"})
                                 {
                                     await view.ExecuteScriptAsync($"document.querySelector('[data-tab={tab}]').click()");
                                     await Task.Delay(250);
@@ -140,7 +138,13 @@ internal sealed class MainWindow : Form
                                 if(await view.ExecuteScriptAsync("!!document.querySelector('.archive-detail')")!="true")throw new InvalidOperationException("Details missing");
                                 using var preview=File.Create(Path.Combine(Router.DataDir,"ui.png"));
                                 await view.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,preview);
-                                File.WriteAllText(Path.Combine(Router.DataDir, "ui.ok"), "queue paused; six tabs mounted");
+                                if (!tray.RemoveForTest()) throw new InvalidOperationException("Initial tray icon missing");
+                                Close();
+                                await Task.Delay(400);
+                                if (Visible || !tray.IsRegistered()) throw new InvalidOperationException("Tray registration failed");
+                                tray.ProcessMessage(TrayIcon.Callback, 0x202);
+                                if (!Visible) throw new InvalidOperationException("Tray restore failed");
+                                File.WriteAllText(Path.Combine(Router.DataDir, "ui.ok"), "queue paused; six tabs mounted; tray verified");
                                 break;
                             }
                         }
@@ -176,12 +180,19 @@ internal sealed class MainWindow : Form
 
     private void Quit() { exiting = true; Close(); }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (!exiting && tray != null && tray.ProcessMessage(m.Msg, m.LParam)) return;
+        base.WndProc(ref m);
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (!exiting && e.CloseReason is CloseReason.UserClosing or CloseReason.TaskManagerClosing)
+        if (!exiting && e.CloseReason == CloseReason.UserClosing && !ModifierKeys.HasFlag(Keys.Shift))
         {
             e.Cancel = true;
-            Hide();
+            if (tray.EnsureRegistered()) Hide();
+            else MessageBox.Show(this, "Windows 未能添加托盘图标。窗口将保持打开，请稍后重试。", "ModTrace");
             return;
         }
         exiting = true;

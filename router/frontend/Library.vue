@@ -38,7 +38,7 @@ function act(route:string,f?:Archive){
   d.run(async()=>{
     const response=await api<Record<string,unknown>>(route,f?{gameDomain:f.gameDomain,modId:f.mod_id,fileId:f.file_id,path:f.path}:{},route==='index'?'DELETE':'POST')
     if(route==='index/open-folder')return
-    await d.refresh()
+    await Promise.all([d.refresh(),d.connect()])
     const fields:Record<string,string>={scanned:'扫描',added:'新增',updated:'更新',missing:'缺失',enriched:'补全',fetched:'获取',images:'封面',identified:'识别',mismatch:'大小不符',unknown:'未知',errors:'失败'}
     d.notify(Object.entries(fields).filter(([k])=>typeof response[k]==='number').map(([k,label])=>label+' '+response[k]).join(' · ')||
       (route==='index/identify'&&!response.match?'未找到明确匹配':'操作完成'))
@@ -61,6 +61,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
       <p class="hint">{{subset.length}} 个文件 · {{size(subset.reduce((n,r)=>n+r.size,0))}} · 缺失 {{counts.missing}}</p>
     </div>
     <div class="lib-actions">
+      <button @click="d.tab='health'">整理中心 · {{d.status?.issues||0}} 项身份待查</button>
       <button class="primary" @click="act('index/verify')">同步状态</button>
       <details class="menu-wrap" ref="menu"><summary aria-label="更多操作">•••</summary>
         <div class="menu"><button v-for="[label,path] in actions" :key="path" @click="act(path)">{{label}}</button></div>
@@ -81,7 +82,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
       <template v-for="f in rows.slice((page-1)*100,page*100)" :key="key(f)">
         <tr class="row" tabindex="0" :aria-expanded="expanded===key(f)" @click="toggle(f)" @keydown.enter.self="toggle(f)" @keydown.space.self.prevent="toggle(f)">
           <td><img v-if="f.image" :src="f.image" class="thumb" alt="" loading="lazy" @error="f.image=''"><span v-else class="thumb-fallback">{{f.filename.split('.').pop()?.toUpperCase().slice(0,6)}}</span></td>
-          <td><div class="title-line"><strong class="cell-title">{{f.mod_name||f.filename}}</strong><span v-if="d.game===null" class="game-chip">{{f.gameName}}</span></div><span class="filename" :title="f.filename">{{f.filename}}</span></td>
+          <td><div class="title-line"><span v-if="['unknown','candidate'].includes(f.identityState||'')" class="size-warn">待确认</span><strong class="cell-title">{{f.mod_name||f.filename}}</strong><span v-if="d.game===null" class="game-chip">{{f.gameName}}</span></div><span class="filename" :title="f.filename">{{f.filename}}</span></td>
           <td class="version">{{f.version||'—'}}</td><td class="size">{{size(f.size)}}<span v-if="f.sizeCheck?.verdict==='mismatch'" class="size-warn" title="大小不符">!</span></td>
           <td class="source-cell"><span class="tag" v-for="tag in f.sourceCollections.slice(0,2)" :key="tag.id">{{tag.name}}</span><span v-if="!f.sourceCollections.length" class="loose">散装</span></td>
           <td class="status-cell"><span class="pill" :class="f.status">{{labels[f.status]}}</span><small class="when">{{time(f.downloaded_at).split(' ')[0]}}</small></td>
@@ -90,7 +91,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
         <tr v-if="expanded===key(f)"><td :colspan="columns">
           <div class="archive-detail">
             <strong>{{f.mod_name||f.filename}}</strong> · {{f.author||'作者未知'}} · {{f.gameName}} · ID {{f.official_mod_id||f.mod_id}} / {{f.official_file_id||f.file_id}}
-            <p>{{f.summary||'暂无简介'}}</p><p>{{time(f.downloaded_at)}} · {{f.copies}} 份副本 · {{f.integrity?.label}} · Nexus 大小 {{size(f.sizeCheck?.nexus_bytes||0)}}</p>
+            <p>{{f.evidence}}</p><p>{{f.summary||'暂无简介'}}</p><p>{{time(f.downloaded_at)}} · {{f.copies}} 份副本 · {{f.integrity?.label}} · Nexus 大小 {{size(f.sizeCheck?.nexus_bytes||0)}}</p>
             <p v-for="p in f.paths||[f.path]" :key="p">{{p}}</p>
             <span v-for="tag in f.sourceCollections" class="tag" :key="tag.id">{{tag.name}}</span>
             <div class="toolbar"><a v-if="url(f)" :href="url(f)" target="_blank" rel="noreferrer">{{f.sizeCheck?.verdict==='mismatch'?'重新下载':'在 Nexus 打开'}}</a>
