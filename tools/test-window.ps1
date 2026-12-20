@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $test = Join-Path $PWD ('tmp\window-' + [Guid]::NewGuid().ToString('N'))
-$bin = Join-Path $test 'bin'
+New-Item -ItemType Directory -Path $test | Out-Null
+$bin = Join-Path $env:LOCALAPPDATA 'ModTrace\dev\smoke'
 foreach ($port in 49174,49175) {
   $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$port)
   try { $listener.Start() } finally { $listener.Stop() }
@@ -20,10 +21,11 @@ $env:NEXUS_BRIDGE_LOG = Join-Path $test 'bridge.log'
 $env:NEXUS_BRIDGE_COLLECTION_ROOT = Join-Path $test 'collections'
 $config = @{downloadDir=(Join-Path $test 'downloads');collectionRoot=$env:NEXUS_BRIDGE_COLLECTION_ROOT;idmPath=(Join-Path $test 'missing.exe');dryRun=$true}
 [IO.File]::WriteAllText($env:NEXUS_BRIDGE_CONFIG,($config|ConvertTo-Json))
-$start = [Diagnostics.ProcessStartInfo]::new('dotnet', ('"' + (Join-Path $bin 'ModTrace.dll') + '" 49174'))
+$exe = Join-Path $bin 'ModTrace.exe'
+Write-Host "Testing ModTrace.exe, signature: $((Get-AuthenticodeSignature -LiteralPath $exe).Status)"
+$start = [Diagnostics.ProcessStartInfo]::new($exe, '49174')
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
-$start.WindowStyle = 'Hidden'
 $start.WorkingDirectory = $PWD.Path
 $process = [Diagnostics.Process]::Start($start)
 if (!$process.WaitForExit(35000)) { $process.Kill(); throw 'Window timed out' }
