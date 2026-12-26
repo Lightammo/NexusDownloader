@@ -103,6 +103,16 @@ def run(broken):
             a,b=report['rows']
             assert a['decision']=='confirmed' and b['decision']=='unknown'
             assert len(request('api/index')['files'])==1
+            indexed=request('api/index')['files'][0]
+            assert indexed['sourcePage']=='https://www.nexusmods.com/demo/mods/5'
+            assert indexed['nexusPage']==indexed['sourcePage']+'?tab=files'
+            with sqlite3.connect(db) as local:
+                local.execute("UPDATE download_attempts SET page='' WHERE file_id='7'")
+                local.execute("UPDATE file_index SET mod_page='' WHERE file_id='7'")
+            local.close()
+            derived=request('api/index')['files'][0]
+            assert not derived['sourcePage'] and derived['nexusPage']==indexed['nexusPage']
+            assert derived['identityState']==indexed['identityState']
             assert request('api/check-duplicate',dict(gameDomain='demo',modId='5'))['libraryCount']==1
             shared=dict(name='Shared',slug='shared',gameDomain='demo',gameId=1,revision=1,
                         items=[dict(modId='5',fileId='7',filename='alternate.zip',exactBytes=len(buf.getvalue()))])

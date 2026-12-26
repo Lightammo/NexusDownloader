@@ -4,6 +4,14 @@ namespace ModTrace;
 internal sealed partial class Router
 {
     private static string Identity(JsonNode item) => Game(item) + "|" + Mod(item) + ":" + FileId(item);
+    private static string NexusPage(JsonObject row)
+    {
+        var game = Game(row);
+        var mod = Text(row,"official_mod_id","mod_id");
+        if (!Regex.IsMatch(game, "^[a-z0-9_-]{2,64}$") || !Regex.IsMatch(mod, "^[1-9][0-9]{0,15}$"))
+            return Page(row);
+        return $"https://www.nexusmods.com/{game}/mods/{mod}?tab=files";
+    }
     private object Upsert(JsonObject item, string state)
     {
         if (!Trusted(item)) throw new ArgumentException("需要明确的 Nexus 身份");
@@ -68,7 +76,9 @@ internal sealed partial class Router
             row["integrity"] = Obj(new { kind = "unchecked", label = "未核对" });
             var asset = assets.GetValueOrDefault(Text(row,"path"));
             row["identityState"] = Text(asset,"decision");
-            row["sourcePage"] = Text(asset,"page");
+            row["sourcePage"] = asset == null ? "" : Page(asset);
+            row["mod_page"] = Page(row);
+            row["nexusPage"] = NexusPage(row);
             row["sourceRevision"] = Num(asset,"revision");
             row["sourceKind"] = Text(asset,"source");
             row["occupied"] = locations[id].Any() ? locations[id].Sum(l => Num(l,"size")) : Num(row,"size");

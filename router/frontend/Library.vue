@@ -37,9 +37,7 @@ watch(pages,n=>page.value=Math.min(n,page.value))
 const key=(f:Archive)=>[f.gameDomain,f.mod_id,f.file_id].join('|')
 const toggle=(f:Archive)=>expanded.value=expanded.value===key(f)?'':key(f)
 function url(f:Archive){
-  const id=f.official_mod_id||f.mod_id
-  if(f.gameDomain&&/^\d+$/.test(id))return 'https://www.nexusmods.com/'+encodeURIComponent(f.gameDomain)+'/mods/'+id+'?tab=files'
-  return /^https:\/\/www\.nexusmods\.com\//.test(f.mod_page||'')?f.mod_page:''
+  return f.nexusPage||f.sourcePage||''
 }
 function act(route:string,f?:Archive){
   if(menu.value)menu.value.open=false
@@ -48,6 +46,10 @@ function act(route:string,f?:Archive){
     const response=await api<Record<string,unknown>>(route,f?{gameDomain:f.gameDomain,modId:f.mod_id,fileId:f.file_id,path:f.path}:{},route==='index'?'DELETE':'POST')
     if(route==='index/open-folder')return
     await Promise.all([d.refresh(),d.connect()])
+    if(route==='index/identify'&&response.match){
+      d.notify(response.source==='md5'?'已按归档 MD5 找到 Nexus 文件':'已在 Nexus 文件列表核对编号')
+      return
+    }
     const fields:Record<string,string>={scanned:'扫描',added:'新增',updated:'更新',missing:'缺失',enriched:'补全',fetched:'获取',images:'封面',identified:'识别',mismatch:'大小不符',unknown:'未知',errors:'失败'}
     d.notify(Object.entries(fields).filter(([k])=>typeof response[k]==='number').map(([k,label])=>label+' '+response[k]).join(' · ')||
       (route==='index/identify'&&!response.match?'未找到明确匹配':'操作完成'))
@@ -116,13 +118,20 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
         <h2>{{f.mod_name||f.filename}}</h2>
         <p class="hint">{{f.filename}}</p>
         <h3>来源与身份</h3>
-        <p>{{f.sourcePage||f.mod_page||'未记录来源页面'}} <span v-if="f.sourceRevision">修订 {{f.sourceRevision}}</span></p>
-            <strong>{{f.identityState==='confirmed'?'身份已确认':f.identityState==='legacy'?'旧索引':'待核实'}}</strong> · {{f.author||'作者未知'}} · {{f.gameName}} · ID {{f.official_mod_id||f.mod_id}} / {{f.official_file_id||f.file_id}}
+        <p v-if="f.sourcePage">下载来源 · {{f.sourcePage}} <span v-if="f.sourceRevision">修订 {{f.sourceRevision}}</span></p>
+        <p v-else-if="f.mod_page">索引记录 · {{f.mod_page}}</p>
+        <p v-else-if="!url(f)">暂无可用的 Nexus 页面</p>
+        <p v-if="f.nexusPage && f.nexusPage.split('?')[0]!==(f.sourcePage||f.mod_page)">关联页面 · <a :href="f.nexusPage" target="_blank" rel="noreferrer">{{f.nexusPage}}</a></p>
+        <p v-if="!f.sourcePage&&!f.mod_page&&f.nexusPage" class="hint">根据索引关联，原始下载页面未留存。</p>
+        <p v-if="f.official_mod_id&&f.official_file_id">Nexus 匹配结果 · Mod {{f.official_mod_id}} / 文件 {{f.official_file_id}}</p>
+            <strong>{{f.identityState==='confirmed'?'身份已确认':f.identityState==='legacy'?'旧索引':'待核实'}}</strong> · {{f.author||'作者未知'}} · {{f.gameName}} · 索引 ID {{f.mod_id}} / {{f.file_id}}
             <p>{{f.evidence}}</p><p>{{f.summary||'暂无简介'}}</p><p>{{time(f.downloaded_at)}} · {{f.copies}} 份副本 · {{f.sizeCheck?.verdict==='match'?'大小一致':f.sizeCheck?.verdict==='mismatch'?'大小不符':f.integrity?.label}} · Nexus 大小 {{size(f.sizeCheck?.nexus_bytes||0)}}</p>
             <h3>本地副本</h3><p v-for="p in f.paths||[f.path]" :key="p">{{p}}</p>
             <span v-for="tag in f.sourceCollections" class="tag" :key="tag.id">{{tag.name}}</span>
             <div class="toolbar"><a v-if="url(f)" :href="url(f)" target="_blank" rel="noreferrer">{{f.sizeCheck?.verdict==='mismatch'?'重新下载':'在 Nexus 打开'}}</a>
-              <button @click="act('index/identify',f)">识别来源</button><button :disabled="!f.path" @click="act('index/open-folder',f)">定位文件</button>
+              <button @click="act('index/identify',f)">识别来源</button>
+              <button v-if="f.nexusPage&&['confirmed','legacy'].includes(f.identityState||'')" :disabled="d.busy>0" @click="act('meta/enrich',f)">从 Nexus 补全资料</button>
+              <button :disabled="!f.path" @click="act('index/open-folder',f)">定位文件</button>
               <button :disabled="!f.path" @click="copy(f.path)">复制路径</button><button @click="copy(f.filename)">复制文件名</button><button class="danger" @click="act('index',f)">移除索引</button>
             </div>
 

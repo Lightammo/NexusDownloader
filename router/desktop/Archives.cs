@@ -136,7 +136,7 @@ internal sealed partial class Router
     {
         if (path == "/api/collections/import-url") return await ImportUrl(body);
         List<JsonObject> rows;
-        lock (gate) rows = path == "/api/index/identify" ? Rows("SELECT * FROM file_index WHERE " + Key, Game(body), Mod(body), FileId(body)) :
+        lock (gate) rows = path == "/api/index/identify" || (path=="/api/meta/enrich" && body.ContainsKey("fileId")) ? Rows("SELECT * FROM file_index WHERE " + Key, Game(body), Mod(body), FileId(body)) :
             Rows("SELECT * FROM file_index WHERE status='present' ORDER BY updated_at DESC");
         if (path == "/api/index/identify-loose") rows = rows.Where(x => Text(x, "official_file_id") == "").Take((int)Math.Clamp(Num(body, "limit", 5), 1, 50)).ToList();
         int identified = 0, errors = 0, match = 0, mismatch = 0, unknown = 0, fetched = 0, images = 0;
@@ -158,7 +158,7 @@ internal sealed partial class Router
                     seen[domain + ":" + mod] = [];
                     var data = await Graph("query($ids:[CompositeIdInput!]!){legacyMods(ids:$ids){nodes{modId name version author summary thumbnailUrl game{id name domainName}}}}", new { ids = new[] { new { gameId = gameNumber, modId = modNumber } } });
                     var node = data["legacyMods"]?["nodes"]?.AsArray().FirstOrDefault();
-                    if (node == null) continue;
+                    if (node == null || Mod(node)!=mod || Text(node["game"],"domainName")!=domain) continue;
                     var image = "";
                     if (Uri.TryCreate(Text(node, "thumbnailUrl"), UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.EndsWith(".nexusmods.com", StringComparison.OrdinalIgnoreCase))
                     {
