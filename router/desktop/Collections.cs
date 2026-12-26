@@ -65,16 +65,31 @@ internal sealed partial class Router
     {
         var meta = One("SELECT * FROM collection_meta WHERE id=$0", id);
         var items = Members(id);
+        var shared = Rows("""
+            SELECT game_domain,mod_id,file_id FROM collection_files
+            WHERE collection_id<>$0 AND (game_domain,mod_id,file_id) IN
+              (SELECT game_domain,mod_id,file_id FROM collection_files WHERE collection_id=$0)
+            """,id).Select(Identity).ToHashSet();
+        var active = Rows("SELECT game_domain,mod_id,file_id FROM queue_jobs WHERE state NOT IN ('completed','failed','skipped','cancelled')").Select(Identity).ToHashSet();
+        long savedBytes=0;
+        int sharedCount=0, pendingCount=0;
         var missing = new List<object>(); var versionMismatch = new List<object>(); var sizeMismatch = new List<object>(); var present = new List<object>();
         foreach (var row in items)
         {
             var expectedSize = Num(row, "size_bytes"); var expectedVersion = Text(row, "version"); var localVersion = Text(row, "localVersion");
             var path = Text(row, "path"); var localSize = File.Exists(path) ? new FileInfo(path).Length : -1;
-            var result = new { key = Identity(row), gameDomain = Game(row), modId = Mod(row), fileId = FileId(row), modName = Text(row, "mod_name"), author = Text(row, "author"), fileName = Filename(row), expectedSize, localSize, expectedVersion, localVersion };
+            var inQueue = localSize<0 && active.Contains(Identity(row));
+            if (inQueue) pendingCount++;
+            var linked = shared.Contains(Identity(row));
+            var result = new { key = Identity(row), inQueue, linked, gameDomain = Game(row), modId = Mod(row), fileId = FileId(row), modName = Text(row, "mod_name"), author = Text(row, "author"), fileName = Filename(row), expectedSize, localSize, expectedVersion, localVersion };
             if (localSize < 0) missing.Add(result);
             else if (expectedSize > 0 && expectedSize != localSize) sizeMismatch.Add(result);
             else if (expectedVersion != "" && localVersion != "" && expectedVersion.TrimStart('v') != localVersion.TrimStart('v')) versionMismatch.Add(result);
-            else present.Add(result);
+            else if (!Indexed(row)) missing.Add(result);
+            else {
+                present.Add(result);
+                if(linked){sharedCount++;savedBytes+=localSize;}
+            }
         }
         return new
         {
@@ -83,6 +98,7 @@ internal sealed partial class Router
             revision = Num(meta, "revision"),
             updatedAt = Num(meta,"updated_at"),
             total = items.Count,
+            sharedCount,savedBytes,pendingCount,
             present,
             missing,
             versionMismatch,

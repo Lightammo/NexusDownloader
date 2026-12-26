@@ -3,8 +3,8 @@ import { ref, watch, computed, onMounted, onUnmounted } from 'vue'
 import { api,useDesktop,size } from './store'
 const props=defineProps<{zone:boolean}>()
 const d=useDesktop(),id=ref(''),url=ref(''),manifest=ref(''),working=ref(false)
-interface Item{key:string;gameDomain:string;modName:string;modId:string;fileName:string;fileId:string;expectedSize:number;localSize:number;expectedVersion:string;localVersion:string}
-interface Report{revision:number;updatedAt:number;total:number;name:string;missing:Item[];versionMismatch:Item[];sizeMismatch:Item[];present:Item[]}
+interface Item{linked:boolean;inQueue:boolean;key:string;gameDomain:string;modName:string;modId:string;fileName:string;fileId:string;expectedSize:number;localSize:number;expectedVersion:string;localVersion:string}
+interface Report{sharedCount:number;savedBytes:number;pendingCount:number;revision:number;updatedAt:number;total:number;name:string;missing:Item[];versionMismatch:Item[];sizeMismatch:Item[];present:Item[]}
 interface Entry{source:string;dest:string;filename:string;collection:string;method:string;status:string;message:string}
 const report=ref<Report>(),files=ref<Entry[]>([])
 const sections={missing:'缺失',versionMismatch:'版本不匹配',sizeMismatch:'大小不一致',present:'已核对'}
@@ -19,7 +19,7 @@ const preparing=ref(false)
 const group=computed(()=>d.groups.find(c=>c.id===id.value))
 const section=ref<Section>('missing'), selected=ref<string[]>([]), next=ref<Manifest>()
 const search=ref('')
-const pendingBytes=computed(()=>report.value?.missing.reduce((sum,x)=>sum+Math.max(x.expectedSize,0),0)||0)
+const pendingBytes=computed(()=>report.value?.missing.filter(x=>!x.inQueue).reduce((sum,x)=>sum+Math.max(x.expectedSize,0),0)||0)
 let timer=0,polling=false
 async function updateProgress(){
   const current=report.value,target=id.value
@@ -31,7 +31,7 @@ async function updateProgress(){
     if(current.updatedAt!==fresh.updatedAt){selected.value=[];search.value=''}
     report.value=fresh
     const keys=new Set(fresh[section.value].map(x=>x.key))
-    selected.value=selected.value.filter(k=>keys.has(k))
+    selected.value=selected.value.filter(k=>keys.has(k)&&!fresh.missing.some(x=>x.key===k&&x.inQueue))
     if(!fresh.missing.length&&section.value==='missing')section.value='present'
   }catch{d.notify('进度刷新失败，请检查桌面连接')}
   finally{polling=false}
@@ -84,10 +84,10 @@ function processSelected(){
   const zone=section.value==='present'
   if(!selected.value.length||!confirm((zone?'为所选文件创建临时硬链接':'将所选缺项加入下载队列')+'（'+selected.value.length+' 项）？'))return
   perform(async()=>{
-    const result=await api<{added:number;prepared:number;files:Entry[]}>(zone?'dropzone/prepare':'collections/fill',{collectionId:id.value,keys:selected.value,updatedAt:report.value?.updatedAt})
-    d.notify(zone?'已准备 '+result.prepared+' 项':'已加入 '+result.added+' 项，打开 Nexus 页面后开始解析')
+    const result=await api<{added:number;merged:number;reused:number;prepared:number;files:Entry[]}>(zone?'dropzone/prepare':'collections/fill',{collectionId:id.value,keys:selected.value,updatedAt:report.value?.updatedAt})
+    d.notify(zone?'已准备 '+result.prepared+' 项':'已加入 '+result.added+' 项，合并 '+result.merged+' 项，复用 '+result.reused+' 项')
     selected.value=[]
-    if(zone){files.value=result.files;d.tab='dropzone'}
+    if(zone){files.value=result.files;d.tab='dropzone'}else await readReport()
   })
 }
 watch(search,()=>selected.value=[])
@@ -144,10 +144,11 @@ watch(()=>props.zone,v=>{if(v)zoneAction();else if(!id.value)id.value=d.groups[0
     <div class="toolbar">
       <h3 class="spacer">{{report.name}} · 修订 {{report.revision||'—'}}</h3>
       <span>可用 {{report.present.length}} / {{report.total}}</span>
-      <span v-if="report.missing.length">待下载 {{report.missing.length}} 项 · 已知 {{size(pendingBytes)}}</span>
+      <span v-if="report.missing.length">队列中 {{report.pendingCount}} 项 · 待下载 {{report.missing.length-report.pendingCount}} 项 <template v-if="pendingBytes">· 已知 {{size(pendingBytes)}}</template></span>
       <button v-if="report.missing.length" @click="d.tab='tasks'">查看下载任务</button>
       <button v-if="group?.slug&&group.game_domain" :disabled="working" @click="compare">比较最新修订</button>
     </div>
+    <p v-if="report.sharedCount" class="shared" title="按当前合集单独保存一份所需的额外空间估算。不同合集的共享体积不可相加。">跨合集共享 {{report.sharedCount}} 份归档 · 免重复下载 {{size(report.savedBytes)}}</p>
     <progress :value="report.present.length" :max="report.total||1"></progress>
     <div v-if="next" class="diff">
       <strong>修订 {{report.revision}} → {{next.revision}} · {{diff.length}} 处变化</strong>
@@ -160,7 +161,7 @@ watch(()=>props.zone,v=>{if(v)zoneAction();else if(!id.value)id.value=d.groups[0
       <input v-model="search" placeholder="筛选文件" aria-label="筛选文件">
     </div>
     <div v-if="section==='present'||section==='missing'" class="toolbar">
-      <button @click="selected=shown.map(x=>x.key)">选择当前列表</button>
+      <button @click="selected=shown.filter(x=>!x.inQueue).map(x=>x.key)">选择当前列表</button>
       <button @click="selected=[]">清空选择</button>
       <button class="primary" :disabled="working||!selected.length||(section==='missing'&&!group?.game_id)" @click="processSelected">{{section==='missing'?'补齐缺项':'准备 Dropzone'}} · {{selected.length}}</button>
       <span v-if="section==='missing'&&!group?.game_id">需要带游戏编号的清单</span>
@@ -168,7 +169,7 @@ watch(()=>props.zone,v=>{if(v)zoneAction();else if(!id.value)id.value=d.groups[0
     <div class="table-wrap"><table>
       <thead><tr><th>Mod 与文件</th><th>本地版本 / 清单</th><th>本地大小 / 清单</th></tr></thead>
       <tbody><tr v-for="f in shown" :key="f.key">
-        <td><label><input v-if="section==='present'||section==='missing'" type="checkbox" v-model="selected" :value="f.key"> {{f.modName||f.modId}}</label><small>{{f.fileName||f.fileId}}</small></td>
+        <td><label><input v-if="section==='present'||section==='missing'" type="checkbox" v-model="selected" :disabled="f.inQueue" :value="f.key"> {{f.modName||f.modId}}</label> <span class="shared" v-if="f.inQueue">已在队列</span><span class="shared" v-else-if="f.linked&&section==='present'">跨合集共享</span><small>{{f.fileName||f.fileId}}</small></td>
         <td>{{f.localVersion||'—'}} / {{f.expectedVersion||'—'}}</td>
         <td>{{f.localSize<0?'—':size(f.localSize)}} / {{f.expectedSize>0?size(f.expectedSize):'未知'}}</td>
       </tr><tr v-if="!shown.length"><td class="empty" colspan="3">当前分类没有符合条件的文件</td></tr></tbody>
@@ -179,6 +180,7 @@ watch(()=>props.zone,v=>{if(v)zoneAction();else if(!id.value)id.value=d.groups[0
 <style scoped>
 .picker{display:flex;gap:8px;overflow:auto;max-width:100%;padding:4px 0}
 .picker button{flex:none}
+.shared{color:var(--good);font-size:13px}
 progress{width:100%;height:9px;accent-color:var(--good);margin:0 0 18px}
 small{display:block;color:var(--muted);overflow-wrap:anywhere}
 .diff{background:var(--panel-2);padding:16px;max-height:260px;overflow:auto;margin-bottom:16px}

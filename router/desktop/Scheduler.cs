@@ -76,6 +76,8 @@ internal sealed partial class Router
         var subdir = Folder(b, Flag(b, "suffix", true));
         ResolveDir(subdir);
         var added = 0;
+        var reused = 0;
+        long savedBytes = 0;
         foreach (var item in items.OfType<JsonObject>())
         {
             var modId = Mod(item); var fileId = FileId(item);
@@ -99,6 +101,13 @@ internal sealed partial class Router
                 onExisting = Flag(item, "replace") ? "replace" : "skip",
                 referrer = $"https://www.nexusmods.com/{gameDomain}/mods/{modId}?tab=files&file_id={fileId}"
             });
+            if (!Flag(item,"replace") && Indexed(payload))
+            {
+                TaskRow(payload, gameDomain, "completed", Folder(b));
+                reused++;
+                savedBytes += Num(One("SELECT size FROM file_index WHERE "+Key,gameDomain,modId,fileId),"size");
+                continue;
+            }
             TaskRow(payload, gameDomain, "queued", Folder(b));
             var changed = Run("""
                 INSERT INTO queue_jobs(game_domain,mod_id,file_id,payload) VALUES($0,$1,$2,$3)
@@ -108,7 +117,7 @@ internal sealed partial class Router
             if (changed > 0) Run("UPDATE file_tasks SET status='queued',last_error='' WHERE " + Key + " AND status IN ('cancelled','failed','skipped')", gameDomain, modId, fileId);
             added += changed;
         }
-        return new { ok = true, added, merged = items.Count - added };
+        return new { ok = true, added, merged = items.Count - added - reused, reused, savedBytes };
     }
     private object Claim()
     {
@@ -118,6 +127,12 @@ internal sealed partial class Router
         var row = One("SELECT * FROM queue_jobs WHERE state IN ('queued','retry') AND until_ms<=$0 ORDER BY id LIMIT 1", Now);
         if (row == null) return new { ok = true, idle = One("SELECT 1 FROM queue_jobs WHERE state IN ('sent','retry','resolving') LIMIT 1") == null };
         var item = JsonNode.Parse(Text(row, "payload"))!;
+        if (Text(item,"onExisting")!="replace" && Indexed(item))
+        {
+            TaskRow(item,Game(item),"completed",Text(item,"collectionId"));
+            SetJob(Num(row,"id"),"completed","复用本地归档");
+            return new {ok=true,wait=2000};
+        }
         if (Num(One("SELECT count(*) n FROM queue_jobs WHERE state IN ('sent','resolving')"), "n") >= Num(item, "limit", 2)) return new { ok = true, wait = 2000 };
         var id = Num(row, "id"); var lease = Guid.NewGuid().ToString("N");
         Run("UPDATE queue_jobs SET state='resolving',lease=$1,until_ms=$2 WHERE id=$0", id, lease, Now + 120000);

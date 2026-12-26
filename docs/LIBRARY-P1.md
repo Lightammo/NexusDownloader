@@ -4,6 +4,18 @@
 
 Edge 在 Content Patcher 页面实测显示已入库的一个文件。运行 `node tools/test-popup.cjs` 可检查新旧扩展后台、空库、已有文件与查询不可用状态。真人验证由用户自行完成。真实大型合集跨修订对比及万条记录性能仍待验证。
 
+## P1.1–P1.3 跨合集复用
+
+按游戏域名、Mod ID、File ID 三者匹配。每个合集保留独立清单和引用，归档留在首次下载的位置。移动或删除原归档会导致引用它的合集缺项。不同 File ID 独立入队，不按显示名或版本字符串合并。显式重新下载仍沿用原有替换流程。
+
+提交队列时先检查已入库文件，再通过 SQLite 唯一键合并在途请求。浏览器领取时再次检查本地归档。提交结果中的 added、merged、reused 分别为新增、合并、已在本地的数量，savedBytes 统计当次免下载的归档字节。合集检查结果中的 sharedCount 与 savedBytes 只描述当前清单与其他清单共享的可用文件，不能跨清单求和。
+
+### Monster Hunter World 隔离实测
+
+导入 [Worldly Improvements 修订 2](https://www.nexusmods.com/games/monsterhunterworld/collections/vmu2j4/revisions/2) 和 [Collection: QoL 修订 3](https://www.nexusmods.com/games/monsterhunterworld/collections/08dkjy/revisions/3)。先提交第一份清单，趁任务仍在队列时从第二份清单提交 17858，合并 1 项。共享文件落盘后提交第二份完整清单，新增 7 项，复用 20215 和 17858，节省 178180 字节。两个合集分别核对通过 5/5 和 9/9。
+
+隔离库共 12 条落盘记录、12 个不同编号、12 个物理归档。Mod 1982 保留 27523 与 29255，Mod 3473 保留 27512 与 30108。再次提交第二份清单复用 9 个文件，新增为零。使用桌面接口提交真实清单，由浏览器扩展解析并交给 IDM，无需安装归档。
+
 ## 导航与界面草图
 
 ### German Textures 真实下载验收

@@ -1397,7 +1397,7 @@
       for (const key of plan) state.selected.delete(key);
       renderList();
       updateSelectionUi();
-      setBanner('桌面队列已接收 ' + reply.added + ' 项，合并 ' + reply.merged + ' 项。保留任一 Nexus 页面即可解析，进度见桌面下载任务。', 'good');
+      setBanner('新增 ' + reply.added + ' 项，合并 ' + reply.merged + ' 项，本地复用 ' + (reply.reused || 0) + ' 项。保留任一 Nexus 页面即可解析，进度见桌面下载任务。', 'good');
       return;
     }
     const subdir = currentSubdir();

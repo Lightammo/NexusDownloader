@@ -104,6 +104,11 @@ def run(broken):
             assert a['decision']=='confirmed' and b['decision']=='unknown'
             assert len(request('api/index')['files'])==1
             assert request('api/check-duplicate',dict(gameDomain='demo',modId='5'))['libraryCount']==1
+            shared=dict(name='Shared',slug='shared',gameDomain='demo',gameId=1,revision=1,
+                        items=[dict(modId='5',fileId='7',filename='alternate.zip',exactBytes=len(buf.getvalue()))])
+            reuse=request('api/queue/submit',shared)
+            assert (reuse['added'],reuse['reused'],reuse['savedBytes'])==(0,1,len(buf.getvalue()))
+            assert not request('api/queue')['jobs']
             assert request('api/meta/image/'+a['image'])==png
             assert all((downloads/n).read_bytes()==buf.getvalue() for n in ('a.zip','b.zip'))
             con=sqlite3.connect(db)
@@ -173,6 +178,14 @@ def run(broken):
             assert request('api/collections/fill',pick)['added']==1
             jobs=request('api/queue')['jobs']
             assert len(jobs)==1 and jobs[0]['filename']=='one.zip'
+            second=dict(batch,name='Second',slug='second',items=[batch['items'][0],
+                        dict(modId='21',fileId='33',filename='new-version.zip')])
+            request('api/collections/import',second)
+            reply=request('api/queue/submit',second)
+            assert reply['merged']==1 and reply['added']==1 and reply['reused']==0
+            current=request('api/collections/check?id='+urllib.parse.quote(collection))
+            assert current['pendingCount']==1 and len(request('api/queue')['jobs'])==2
+            print('Global reuse, concurrent merge and distinct version queue passed')
             print('Collection selection, stale preview and Dropzone rejection passed')
             request('api/exit',{})
             p.wait(timeout=10)
