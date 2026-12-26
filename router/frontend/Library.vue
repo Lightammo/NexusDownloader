@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
-import Landscape from './Landscape.vue'
+import Shelf from './Shelf.vue'
 import { api, useDesktop, size, time, type Archive } from './store'
 
 const d=useDesktop()
+const table=ref(false)
+const showShelf=computed(()=>!table.value && d.game===null)
+const detail=computed(()=>rows.value.find(f=>key(f)===expanded.value))
+function switchMode(){
+  table.value=showShelf.value
+  d.game=null
+  expanded.value=''
+}
+watch(()=>d.game,game=>{if(game===null)table.value=false})
 const q=ref(''),source=ref(''),sort=ref('recent'),status=ref(''),expanded=ref(''),page=ref(1)
 const width=ref(window.innerWidth)
 const resize=()=>width.value=window.innerWidth
@@ -56,11 +65,12 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 <template>
 <section id="panel-index" class="panel" @click="!menu?.contains($event.target as Node) && menu && (menu.open=false)">
   <div class="lib-head">
-    <Landscape/>
+    <img v-if="d.game&&subset.find(f=>f.image)" class="game-banner" alt="" :src="subset.find(f=>f.image)?.image">
     <div class="lib-title"><h2>{{d.games.find(g=>g.gameDomain===d.game)?.gameName||'全部游戏'}}</h2>
       <p class="hint">{{subset.length}} 个文件 · {{size(subset.reduce((n,r)=>n+r.size,0))}} · 缺失 {{counts.missing}}</p>
     </div>
     <div class="lib-actions">
+      <button id="library-view" @click="switchMode">{{showShelf?'表格视图':'游戏书架'}}</button>
       <button @click="d.tab='health'">整理中心 · {{d.status?.issues||0}} 项身份待查</button>
       <button class="primary" @click="act('index/verify')">同步状态</button>
       <details class="menu-wrap" ref="menu"><summary aria-label="更多操作">•••</summary>
@@ -73,6 +83,8 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
     <label class="sort">合集<select v-model="source"><option value="">全部来源</option><option value="loose">散装</option><option v-for="g in d.groups" :key="g.id" :value="g.id">{{g.name}}</option></select></label>
     <label class="sort">排序<select v-model="sort"><option value="recent">最近入库</option><option value="name">名称</option><option value="size">体积</option></select></label>
   </div>
+  <Shelf v-if="showShelf" :files="subset"/>
+  <template v-else>
   <div id="status-chips" class="chips" role="group" aria-label="按状态筛选">
     <button v-for="(label,s) in labels" :key="s" class="chip" :class="{active:status===s}" :aria-pressed="status===s" @click="status=String(s)">{{label}}<b>{{counts[s]}}</b></button>
   </div>
@@ -88,18 +100,6 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
           <td class="status-cell"><span class="pill" :class="f.status">{{labels[f.status]}}</span><small class="when">{{time(f.downloaded_at).split(' ')[0]}}</small></td>
           <td><button class="ghost" @click.stop="toggle(f)">{{expanded===key(f)?'收起':'详情'}}</button></td>
         </tr>
-        <tr v-if="expanded===key(f)"><td :colspan="columns">
-          <div class="archive-detail">
-            <strong>{{f.mod_name||f.filename}}</strong> · {{f.author||'作者未知'}} · {{f.gameName}} · ID {{f.official_mod_id||f.mod_id}} / {{f.official_file_id||f.file_id}}
-            <p>{{f.evidence}}</p><p>{{f.summary||'暂无简介'}}</p><p>{{time(f.downloaded_at)}} · {{f.copies}} 份副本 · {{f.integrity?.label}} · Nexus 大小 {{size(f.sizeCheck?.nexus_bytes||0)}}</p>
-            <p v-for="p in f.paths||[f.path]" :key="p">{{p}}</p>
-            <span v-for="tag in f.sourceCollections" class="tag" :key="tag.id">{{tag.name}}</span>
-            <div class="toolbar"><a v-if="url(f)" :href="url(f)" target="_blank" rel="noreferrer">{{f.sizeCheck?.verdict==='mismatch'?'重新下载':'在 Nexus 打开'}}</a>
-              <button @click="act('index/identify',f)">识别来源</button><button :disabled="!f.path" @click="act('index/open-folder',f)">定位文件</button>
-              <button :disabled="!f.path" @click="copy(f.path)">复制路径</button><button @click="copy(f.filename)">复制文件名</button><button class="danger" @click="act('index',f)">移除索引</button>
-            </div>
-          </div>
-        </td></tr>
       </template>
       <tr v-if="!rows.length"><td :colspan="columns" class="empty">{{d.files.length?'没有符合筛选条件的文件':'还没有本地归档'}} <button v-if="!d.files.length" @click="act('index/import-local')">导入下载目录</button></td></tr>
     </tbody>
@@ -107,11 +107,41 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
   <div class="list-footer"><div class="bar"><i :style="{width:counts.present/Math.max(1,subset.length)*100+'%'}"></i></div>
     <span>{{rows.length}} 项</span><template v-if="pages>1"><button :disabled="page<=1" @click="page--">上一页</button>{{page}} / {{pages}}<button :disabled="page>=pages" @click="page++">下一页</button></template>
   </div>
+  </template>
+  <template v-for="f in detail?[detail]:[]" :key="key(f)">
+    <div class="shade" @click.self="expanded=''">
+      <section role="dialog" aria-label="文件详情" aria-modal="true" class="archive-detail">
+        <button class="close" @click="expanded=''" aria-label="关闭文件详情">关闭 ×</button>
+        <img v-if="f.image" :src="f.image" class="cover" alt="" @error="f.image=''">
+        <h2>{{f.mod_name||f.filename}}</h2>
+        <p class="hint">{{f.filename}}</p>
+        <h3>来源与身份</h3>
+        <p>{{f.sourcePage||f.mod_page||'未记录来源页面'}} <span v-if="f.sourceRevision">修订 {{f.sourceRevision}}</span></p>
+            <strong>{{f.identityState==='confirmed'?'身份已确认':f.identityState==='legacy'?'旧索引':'待核实'}}</strong> · {{f.author||'作者未知'}} · {{f.gameName}} · ID {{f.official_mod_id||f.mod_id}} / {{f.official_file_id||f.file_id}}
+            <p>{{f.evidence}}</p><p>{{f.summary||'暂无简介'}}</p><p>{{time(f.downloaded_at)}} · {{f.copies}} 份副本 · {{f.sizeCheck?.verdict==='match'?'大小一致':f.sizeCheck?.verdict==='mismatch'?'大小不符':f.integrity?.label}} · Nexus 大小 {{size(f.sizeCheck?.nexus_bytes||0)}}</p>
+            <h3>本地副本</h3><p v-for="p in f.paths||[f.path]" :key="p">{{p}}</p>
+            <span v-for="tag in f.sourceCollections" class="tag" :key="tag.id">{{tag.name}}</span>
+            <div class="toolbar"><a v-if="url(f)" :href="url(f)" target="_blank" rel="noreferrer">{{f.sizeCheck?.verdict==='mismatch'?'重新下载':'在 Nexus 打开'}}</a>
+              <button @click="act('index/identify',f)">识别来源</button><button :disabled="!f.path" @click="act('index/open-folder',f)">定位文件</button>
+              <button :disabled="!f.path" @click="copy(f.path)">复制路径</button><button @click="copy(f.filename)">复制文件名</button><button class="danger" @click="act('index',f)">移除索引</button>
+            </div>
+
+      </section>
+    </div>
+  </template>
 </section>
 </template>
 <style scoped>
 details.menu-wrap{background:none;padding:0;border:none;margin:0}summary{cursor:pointer;list-style:none;padding:8px 12px;background:var(--panel-2);border-radius:8px}
-.archive-detail{padding:12px 22px;background:var(--field);line-height:1.7}
+.lib-actions{flex-wrap:wrap;justify-content:flex-end;max-width:70%}
+@media(max-width:850px){.lib-head{align-items:flex-start;flex-direction:column;padding:14px}.lib-actions{max-width:100%;justify-content:flex-start}}
+.game-banner{position:absolute;z-index:-1;border-radius:inherit;inset:0;width:100%;height:100%;object-fit:cover;opacity:.24;pointer-events:none}
+.shade{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:#05081499}
+.archive-detail{width:min(490px,100%);padding:24px;background:var(--panel);line-height:1.7;overflow:auto;overflow-wrap:anywhere;box-shadow:-12px 0 40px #05081455}
+.archive-detail .close{float:right;margin-bottom:14px}
+.archive-detail .cover{width:100%;max-height:300px;object-fit:contain;border-radius:10px;margin-bottom:16px;background:var(--bg)}
+.archive-detail p{color:var(--muted)}
+.archive-detail h3{margin-top:24px;color:var(--accent-text)}
 .archive-detail .toolbar{margin:14px 0 0}
 .search-box input{padding-left:14px}
 </style>

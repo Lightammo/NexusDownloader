@@ -188,19 +188,19 @@
       font-size: 0.875rem;
       font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
       line-height: 1.45;
-      --nd-bg: #17191f;
-      --nd-surface: #1c1f26;
-      --nd-field: #20242c;
+      --nd-bg: #10131b;
+      --nd-surface: #181d29;
+      --nd-field: #1b2130;
       --nd-line: rgba(255,255,255,.09);
       --nd-line-strong: rgba(255,255,255,.14);
-      --nd-text: #e4e7ec;
-      --nd-text-dim: #a5adba;
-      --nd-text-faint: #8b94a3;
-      --nd-accent: #c18a4b;
-      --nd-accent-text: #d9b58e;
-      --nd-focus: #9cb8d8;
-      --nd-good: #a7d8b3;
-      --nd-bad: #e9b1b3;
+      --nd-text: #e7eaf0;
+      --nd-text-dim: #b5bed1;
+      --nd-text-faint: #939fb7;
+      --nd-accent: #94adff;
+      --nd-accent-text: #b3c6ff;
+      --nd-focus: #94adff;
+      --nd-good: #74ddbd;
+      --nd-bad: #ff949d;
       --nd-busy: #a9c7ea;
     }
     * { box-sizing: border-box; }
@@ -247,8 +247,8 @@
     .banner {
       margin: 0.625em 0.75em 0; padding: 0.55em 0.7em;
       border-radius: 0.5em;
-      background: rgba(193,138,75,.10);
-      border: 1px solid rgba(193,138,75,.26);
+      background: rgba(132,160,255,.10);
+      border: 1px solid rgba(132,160,255,.26);
       color: var(--nd-accent-text);
       font-size: 0.857em; line-height: 1.5;
     }
@@ -263,7 +263,7 @@
       font: inherit; font-size: 0.928em; line-height: 1.25;
       cursor: pointer;
     }
-    .toolbar button:hover, .actions button:hover, .settings button:hover, .more button:hover, .dialog-actions button:hover { background: #272b34; }
+    .toolbar button:hover, .actions button:hover, .settings button:hover, .more button:hover, .dialog-actions button:hover { background: #293659; }
     .toolbar label.check { display: inline-flex; align-items: center; gap: 0.4em; color: var(--nd-text); cursor: pointer; font-size: 0.928em; }
     .spacer { flex: 1; }
     .dir {
@@ -278,11 +278,11 @@
       border-top: 1px solid var(--nd-line);
       border-bottom: 1px solid var(--nd-line);
       scrollbar-width: thin;
-      scrollbar-color: #3a404b transparent;
+      scrollbar-color: #414e6b transparent;
       overscroll-behavior: contain;
     }
     .list::-webkit-scrollbar { width: 0.45rem; }
-    .list::-webkit-scrollbar-thumb { background: #3a404b; border-radius: 999px; }
+    .list::-webkit-scrollbar-thumb { background: #414e6b; border-radius: 999px; }
     .row { display: flex; align-items: center; gap: 0.65em; padding: 0.55em 0.75em; border-bottom: 1px solid rgba(255,255,255,.045); }
     .row:last-child { border-bottom: 0; }
     .row:hover { background: rgba(255,255,255,.025); }
@@ -290,16 +290,16 @@
     .row .info { min-width: 0; flex: 1; }
     .row .name { color: var(--nd-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .row .file { color: var(--nd-text-faint); font-size: 0.857em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .row .file a { color: #a8c3e2; text-decoration: none; }
+    .row .file a { color: #b3c6ff; text-decoration: none; }
     .row .file a:hover { text-decoration: underline; }
     .row .size { flex: 0 0 4.8em; text-align: right; color: var(--nd-text-dim); font-size: 0.857em; }
     .row .redo {
       flex: 0 0 auto;
-      border: 1px solid rgba(193,138,75,.38); background: rgba(193,138,75,.10);
+      border: 1px solid rgba(132,160,255,.38); background: rgba(132,160,255,.10);
       color: var(--nd-accent-text); border-radius: 0.4em;
       padding: 0.15em 0.5em; font: inherit; font-size: 0.857em; cursor: pointer;
     }
-    .row .redo:hover { background: rgba(193,138,75,.18); }
+    .row .redo:hover { background: rgba(132,160,255,.18); }
     .chip {
       flex: 0 0 auto; padding: 0.15em 0.55em; border-radius: 999px;
       font-size: 0.857em;
@@ -309,19 +309,19 @@
     .chip.good { background: rgba(117,164,128,.13); color: var(--nd-good); }
     .chip.bad { background: rgba(190,116,120,.13); color: var(--nd-bad); }
     .chip.busy { background: rgba(126,156,196,.13); color: var(--nd-busy); }
-    .chip.warn { background: rgba(193,138,75,.13); color: var(--nd-accent-text); }
+    .chip.warn { background: rgba(132,160,255,.13); color: var(--nd-accent-text); }
     .chip.muted { background: rgba(255,255,255,.045); color: var(--nd-text-faint); }
     .row.unavailable .name { color: var(--nd-text-faint); text-decoration: line-through; }
-    .row.unavailable a { color: #a8c3e2; }
+    .row.unavailable a { color: #b3c6ff; }
     .more { padding: 0.6em 0.75em; text-align: center; }
     .more button { width: 100%; }
     .progress { padding: 0.6em 0.75em 0.15em; }
     .bar { height: 0.3rem; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
-    .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#a97b47,#c89a63); transition: width .25s ease; }
+    .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#7898fc,#94adff); transition: width .25s ease; }
     .progress-text { color: var(--nd-text-faint); font-size: 0.857em; margin-top: 0.3em; }
     .actions { display: flex; align-items: center; gap: 0.45em; padding: 0.65em 0.75em 0.75em; }
-    .actions .primary { background: var(--nd-accent); border-color: var(--nd-accent); color: #1a130b; font-weight: 600; }
-    .actions .primary:hover { background: #cc9858; }
+    .actions .primary { background: var(--nd-accent); border-color: var(--nd-accent); color: #10131b; font-weight: 600; }
+    .actions .primary:hover { background: #b3c6ff; }
     .actions button[disabled] { opacity: .5; cursor: default; }
     .log {
       max-height: 9.5em; overflow: auto;
@@ -2274,6 +2274,17 @@
     locationTimer = setInterval(syncLocation, 500);
     window.addEventListener('popstate', syncLocation);
   }
+
+  chrome.runtime.onMessage.addListener((request, sender, reply) => {
+    if (request?.type !== 'nd:collectionSummary' || !state.meta || !state.preflightDone ||
+        state.currentPageKey !== currentPageKey()) return false;
+    const present = state.items.filter(item => {
+      const s = statusOf(item.key);
+      return s.state === 'done' || ['disk', 'index'].includes(s.duplicate);
+    }).length;
+    reply({ name: state.meta.name, total: state.items.length, present });
+    return false;
+  });
 
   function reportBootError(err) {
     const message = (err && err.stack) || (err && err.message) || String(err);

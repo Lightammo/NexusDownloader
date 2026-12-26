@@ -1009,6 +1009,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     // ModTrace local assistant: silent degradation when router is offline
     // -----------------------------------------------------------------------
 
+    case 'nd:pageSummary': {
+      const page = pageContext(message.url);
+      if (!page.modId) {
+        sendResponse(page);
+        return false;
+      }
+      callRouter('/api/check-duplicate', { gameDomain: page.gameDomain, modId: page.modId }, 1500)
+        .then(({ok, data}) => sendResponse({ ...page, libraryCount: ok ? data.libraryCount : null }))
+        .catch(() => sendResponse(page));
+      return true;
+    }
     case 'nd:modtraceCheck':
       callRouter('/api/check-duplicate', {
         modId: String(message.modId || ''),

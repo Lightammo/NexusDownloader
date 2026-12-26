@@ -58,35 +58,38 @@ function fmtTime(timestamp) {
 }
 
 function renderEmptyEvents(list) {
-  const sample = document.createElement('li');
-  sample.className = 'event sample';
-  sample.setAttribute('aria-hidden', 'true');
+  const empty = document.createElement('li');
+  empty.className = 'empty';
+  empty.textContent = '还没有下发记录。在 Nexus 文件页选择 Manual download 即可开始。';
+  list.appendChild(empty);
+}
 
-  const time = document.createElement('span');
-  time.className = 'time';
-  time.textContent = '--:--';
-
-  const main = document.createElement('div');
-  main.className = 'main';
-
-  const title = document.createElement('div');
-  title.className = 'title';
-  title.textContent = '示例：MyMod-1.0.7z';
-
-  const tag = document.createElement('span');
-  tag.className = 'sample-tag';
-  tag.textContent = '示例';
-  title.appendChild(tag);
-
-  const sub = document.createElement('div');
-  sub.className = 'sub';
-  sub.textContent = '已发送到 IDM';
-
-  main.appendChild(title);
-  main.appendChild(sub);
-  sample.appendChild(time);
-  sample.appendChild(main);
-  list.appendChild(sample);
+async function renderPage(){
+  const [tab] = await chrome.tabs.query({active:true,currentWindow:true}).catch(()=>[]);
+  const url = tab?.url || '';
+  const page = /^https:\/\/(www\.)?nexusmods\.com\//i.test(url)
+    ? await send({ type:'nd:pageSummary', url }) : {};
+  const title = (tab?.title || '').replace(/ at .+ Nexus.*$/i,'').trim();
+  const progress = $('completion');
+  progress.hidden = true;
+  $('pageType').textContent = page.gameDomain ? page.gameDomain + (page.modId ? '  /  MOD '+page.modId : '  /  合集') : 'NEXUS MODS';
+  $('pageName').textContent = page.referrer ? title || page.gameDomain : '打开一个 Mod 或合集';
+  $('pageHint').textContent = '在 Nexus 页面查看本地收录情况，或在下方发送单条链接。';
+  if (page.modId) {
+    $('pageHint').textContent = Number.isInteger(page.libraryCount)
+      ? (page.libraryCount ? '资源库已有 '+page.libraryCount+' 个文件，可在桌面查看详情。' : '尚未入库。选择 Manual download 下载文件。')
+      : '连接桌面应用后可查看入库状态。';
+  } else if (page.collectionId) {
+    const list = await chrome.tabs.sendMessage(tab.id,{type:'nd:collectionSummary'}).catch(()=>null);
+    $('pageHint').textContent = '展开页面中的合集面板，读取清单后再刷新。';
+    if (list?.total) {
+      $('pageName').textContent = list.name || title;
+      $('pageHint').textContent = '本地已有 '+list.present+' / '+list.total+' 项，在合集面板中核对缺失项。';
+      progress.max = list.total;
+      progress.value = list.present;
+      progress.hidden = false;
+    }
+  }
 }
 
 function renderEvents(events) {
@@ -98,10 +101,10 @@ function renderEvents(events) {
     return;
   }
 
-  for (const ev of events) {
+  for (const ev of events.slice(0, 12)) {
     const li = document.createElement('li');
     li.className = 'event ' + (ev.ok ? 'ok' : 'bad');
-    li.title = ev.url || '';
+    li.title = ev.filename || '';
 
     const time = document.createElement('span');
     time.className = 'time';
@@ -112,7 +115,7 @@ function renderEvents(events) {
 
     const title = document.createElement('div');
     title.className = 'title';
-    title.textContent = ev.filename || ev.url || '下载';
+    title.textContent = ev.filename || '下载';
 
     const sub = document.createElement('div');
     sub.className = 'sub';
@@ -127,6 +130,7 @@ function renderEvents(events) {
 }
 
 async function refreshStatus() {
+  renderPage().catch(() => { $('pageName').textContent = '暂时无法读取页面'; });
   setStatusState('loading', '检测中');
   setSettingsLoading(true);
   $('openConfigBtn').disabled = true;
@@ -170,12 +174,12 @@ async function refreshStatus() {
     $('idmState').textContent = ping.idmExists ? '已找到' : '未找到';
     $('idmState').className = 'value ' + (ping.idmExists ? 'ok' : 'bad');
     setPathText($('dirState'), ping.downloadDir, '—');
-    setPathText($('collectionDirState'), ping.collectionRoot, '需重启桥接');
+    setPathText($('collectionDirState'), ping.collectionRoot, '需重启桌面应用');
     if (ping.configPath) {
       $('openConfigBtn').disabled = false;
       $('openConfigBtn').title = '打开 ' + ping.configPath;
     } else {
-      $('openConfigBtn').title = '重启桥接后可打开配置文件';
+      $('openConfigBtn').title = '重启桌面应用后可打开配置文件';
     }
     if (!ping.idmExists) {
       setNotice('IDM 路径无效：' + (ping.idmPath || '未配置'), ping.idmPath || '');
@@ -188,8 +192,8 @@ async function refreshStatus() {
     $('idmState').className = 'value';
     setPathText($('dirState'), '', '—');
     setPathText($('collectionDirState'), '', '—');
-    $('openConfigBtn').title = '启动桥接后可打开配置文件';
-    setNotice('启动本地桥接后点“刷新状态”。', ping && ping.error ? ping.error : '');
+    $('openConfigBtn').title = '启动桌面应用后可打开配置文件';
+    setNotice('打开 ModTrace 桌面应用后刷新状态。', ping && ping.error ? ping.error : '');
   }
 
   if (events && events.ok) renderEvents(events.events);
@@ -249,8 +253,8 @@ async function openConfigFile() {
 
   if (!res || !res.ok) {
     let reason = (res && res.error) || '扩展后台未响应';
-    if (/Failed to fetch|NetworkError/i.test(reason)) reason = '本地桥接未响应，请重启桥接';
-    if (reason === 'not found') reason = '桥接版本过旧，请运行 start.ps1 -Restart';
+    if (/Failed to fetch|NetworkError/i.test(reason)) reason = '桌面应用未响应，请重启桌面应用';
+    if (reason === 'not found') reason = '请更新 ModTrace 桌面应用';
     setNotice('打开配置失败：' + reason);
   }
 }

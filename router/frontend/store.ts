@@ -2,10 +2,11 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 export interface Game { gameDomain:string; gameName:string; total:number; missing:number }
-export interface Group { id:string; name:string; total:number; revision:number }
+export interface Group { slug?:string;game_id?:string;game_domain?:string;id:string; name:string; total:number; revision:number }
 export interface Archive {
   gameDomain:string;gameName:string;mod_id:string;file_id:string;filename:string;mod_name:string;size:number
   path:string;paths?:string[];copies:number;status:string;sourceCollections:Group[];version:string;author:string
+  sourcePage?:string;sourceRevision?:number;sourceKind?:string;occupied?:number;gameArt?:string;
   identityState?:string;evidence?:string;downloaded_at:number;image?:string;summary?:string;official_mod_id?:string;official_file_id?:string;mod_page?:string
   sizeCheck?:{verdict:string;nexus_bytes:number};integrity?:{label:string}
 }

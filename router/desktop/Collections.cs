@@ -14,6 +14,8 @@ internal sealed partial class Router
         var game = Game(meta);
         var id = Text(meta, "slug") != "" ? Folder(meta) : Required(Text(meta, "id", "collectionId", "name"));
         var items = b["items"] as JsonArray ?? b["files"] as JsonArray ?? throw new ArgumentException("缺少合集文件列表");
+        if (b.ContainsKey("previousUpdate") && Num(One("SELECT updated_at FROM collection_meta WHERE id=$0",id),"updated_at")!=Num(b,"previousUpdate"))
+            throw new ArgumentException("本地合集已更新，请重新比较");
         if (items.Count == 0) throw new ArgumentException("合集文件列表为空");
         Run("""
             INSERT INTO collection_meta(id,slug,name,game_id,game_domain,revision,revision_id,mod_count,total_size,page_url,updated_at)
@@ -62,7 +64,7 @@ internal sealed partial class Router
         {
             var expectedSize = Num(row, "size_bytes"); var expectedVersion = Text(row, "version"); var localVersion = Text(row, "localVersion");
             var path = Text(row, "path"); var localSize = File.Exists(path) ? new FileInfo(path).Length : -1;
-            var result = new { modId = Mod(row), fileId = FileId(row), modName = Text(row, "mod_name"), author = Text(row, "author"), fileName = Filename(row), expectedSize, localSize, expectedVersion, localVersion };
+            var result = new { key = Identity(row), gameDomain = Game(row), modId = Mod(row), fileId = FileId(row), modName = Text(row, "mod_name"), author = Text(row, "author"), fileName = Filename(row), expectedSize, localSize, expectedVersion, localVersion };
             if (localSize < 0) missing.Add(result);
             else if (expectedSize > 0 && expectedSize != localSize) sizeMismatch.Add(result);
             else if (expectedVersion != "" && localVersion != "" && expectedVersion.TrimStart('v') != localVersion.TrimStart('v')) versionMismatch.Add(result);
@@ -73,6 +75,7 @@ internal sealed partial class Router
             ok = true,
             name = meta == null ? id : Text(meta, "name"),
             revision = Num(meta, "revision"),
+            updatedAt = Num(meta,"updated_at"),
             total = items.Count,
             present,
             missing,
@@ -83,6 +86,33 @@ internal sealed partial class Router
             sizeMismatchCount = sizeMismatch.Count
         };
     }
+    private List<JsonObject> Selection(JsonObject b, string section)
+    {
+        var id = Required(Text(b,"collectionId"));
+        var check = Obj(CheckCollection(id));
+        var keys = b["keys"]?.AsArray().Select(x=>x!.ToString()).ToHashSet() ?? [];
+        var eligible = check[section]!.AsArray().OfType<JsonObject>()
+            .Where(x=>keys.Contains(Text(x,"key"))).ToList();
+        if (keys.Count==0 || eligible.Count!=keys.Count || Num(b,"updatedAt",-1)!=Num(check,"updatedAt"))
+            throw new ArgumentException("清单或文件状态已变化，请刷新后重新选择");
+        return eligible;
+    }
+
+    private JsonObject MissingBatch(JsonObject b)
+    {
+        var meta = One("SELECT * FROM collection_meta WHERE id=$0", Text(b,"collectionId"))
+            ?? throw new ArgumentException("请先导入 Nexus 合集清单");
+        var items = Selection(b,"missing");
+        if (items.Any(x=>!Trusted(x) || Game(x)!=Game(meta) || !Archive(Filename(x))))
+            throw new ArgumentException("有缺项缺少可靠文件名、编号或游戏不一致，请在 Nexus 核对");
+        return Obj(new {
+            name=Text(meta,"name"),slug=Text(meta,"slug"),revision=Num(meta,"revision"),
+            gameId=Text(meta,"game_id"),gameDomain=Game(meta),
+            items=items.Select(x=>new {modId=Mod(x),fileId=FileId(x),filename=Filename(x),
+                modName=Text(x,"modName"),version=Text(x,"expectedVersion"),exactBytes=Num(x,"expectedSize")})
+        });
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLink(string link, string existing, IntPtr security);
     private string ZoneState => Path.Combine(DataDir, "native-dropzone.json");
@@ -110,7 +140,8 @@ internal sealed partial class Router
         }
         if (route != "POST /api/dropzone/prepare") return new { ok = true, files = entries, done = entries.Count, total = entries.Count, percent = 100 };
         var files = new List<object>(); int ready = 0, missing = 0;
-        foreach (var row in Members(Required(id)))
+        var selected = b.ContainsKey("keys") ? Selection(b,"present").Select(x=>Text(x,"key")).ToHashSet() : null;
+        foreach (var row in Members(Required(id)).Where(x=>selected==null || selected.Contains(Identity(x))))
         {
             var source = Text(row, "path");
             if (!File.Exists(source)) { missing++; files.Add(new { source, filename = Filename(row), status = "missing", collection = id }); continue; }

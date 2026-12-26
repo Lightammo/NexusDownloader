@@ -112,15 +112,15 @@
           max-width: 420px;
           padding: 12px 14px;
           border-radius: 12px;
-          background: #16181f;
+          background: #181d29;
           border: 1px solid rgba(255, 255, 255, 0.1);
-          border-left: 4px solid #e8871e;
+          border-left: 4px solid #94adff;
           box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-          color: #f2f3f5;
+          color: #f2f4f8;
           font: 13px/1.45 "Segoe UI", "Microsoft YaHei", sans-serif;
           animation: nd-in 180ms ease-out;
         }
-        .toast.bad { border-left-color: #e5484d; }
+        .toast.bad { border-left-color: #ff949d; }
         .icon {
           flex: 0 0 26px;
           width: 26px;
@@ -130,14 +130,14 @@
           place-items: center;
           font-size: 14px;
           font-weight: 700;
-          background: rgba(232, 135, 30, 0.18);
-          color: #f0a34f;
+          background: rgba(132, 160, 255, 0.18);
+          color: #b3c6ff;
         }
-        .toast.bad .icon { background: rgba(229, 72, 77, 0.18); color: #ff7b7f; }
+        .toast.bad .icon { background: rgba(229, 72, 77, 0.18); color: #ff949d; }
         .body { min-width: 0; }
         .title { font-weight: 600; margin-bottom: 2px; }
         .sub {
-          color: #a7acb8;
+          color: #b5bed1;
           font-size: 12px;
           overflow: hidden;
           text-overflow: ellipsis;
@@ -146,7 +146,7 @@
         .action {
           display: inline-block;
           margin-top: 6px;
-          color: #f0a34f;
+          color: #b3c6ff;
           font-size: 12px;
           text-decoration: underline;
           cursor: pointer;

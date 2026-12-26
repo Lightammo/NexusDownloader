@@ -117,6 +117,7 @@ internal sealed partial class Router
             totalSize = Num(rev, "totalSize"),
             items
         });
+        if (Flag(body,"preview")) return new {ok=true, manifest=input};
         lock (gate) return Atomic(() => Manifest(input));
     }
     private async Task<object> Online(string path, JsonObject body)

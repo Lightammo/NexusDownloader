@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, computed, onMounted } from 'vue'
 import { api,useDesktop,size } from './store'
 const props=defineProps<{zone:boolean}>()
 const d=useDesktop(),id=ref(''),url=ref(''),manifest=ref(''),working=ref(false)
-interface Item{modName:string;modId:string;fileName:string;fileId:string;expectedSize:number;localSize:number;expectedVersion:string;localVersion:string}
-interface Report{total:number;name:string;missing:Item[];versionMismatch:Item[];sizeMismatch:Item[];present:Item[]}
+interface Item{key:string;gameDomain:string;modName:string;modId:string;fileName:string;fileId:string;expectedSize:number;localSize:number;expectedVersion:string;localVersion:string}
+interface Report{revision:number;updatedAt:number;total:number;name:string;missing:Item[];versionMismatch:Item[];sizeMismatch:Item[];present:Item[]}
 interface Entry{source:string;dest:string;filename:string;collection:string;method:string;status:string;message:string}
 const report=ref<Report>(),files=ref<Entry[]>([])
 const sections={missing:'缺失',versionMismatch:'版本不匹配',sizeMismatch:'大小不一致',present:'已核对'}
@@ -13,11 +13,70 @@ function perform(work:()=>Promise<void>){
   working.value=true
   d.run(work).finally(()=>working.value=false)
 }
-function check(){perform(async()=>{report.value=await api<Report>('collections/check?id='+encodeURIComponent(id.value))})}
+type Section = keyof typeof sections
+type Manifest = {revision:number;name:string;gameDomain:string;items:{modId:string;fileId:string;modName:string;version:string;uri:string}[]}
+const preparing=ref(false)
+const group=computed(()=>d.groups.find(c=>c.id===id.value))
+const section=ref<Section>('missing'), selected=ref<string[]>([]), next=ref<Manifest>()
+const search=ref('')
+const shown=computed(()=>report.value?.[section.value].filter(x=>(x.modName+' '+x.fileName).toLowerCase().includes(search.value.trim().toLowerCase()))||[])
+const diff=computed(()=>{
+  if(!next.value||!report.value)return []
+  const before=new Map(([...report.value.missing,...report.value.present,...report.value.versionMismatch,...report.value.sizeMismatch]).map(x=>[x.key,x] as const))
+  const changes:string[]=[]
+  for(const x of next.value.items){
+    const key=next.value.gameDomain+'|'+x.modId+':'+x.fileId
+    const old=before.get(key),name=x.modName||x.uri
+    if(!old)changes.push('新增 · '+name)
+    else if(old.expectedVersion!==x.version||old.fileName!==x.uri)changes.push('变更 · '+name+'  '+old.expectedVersion+' → '+x.version)
+    before.delete(key)
+  }
+  for(const x of before.values())changes.push('移除 · '+(x.modName||x.fileName))
+  return changes
+})
+async function readReport(){
+  selected.value=[];next.value=undefined;report.value=undefined;search.value=''
+  const target=id.value
+  if(!target)return
+  const r=await api<Report>('collections/check?id='+encodeURIComponent(target))
+  if(target!==id.value)return
+  report.value=r
+  section.value=(props.zone||preparing.value)?'present':(Object.keys(sections) as Section[]).find(k=>r[k].length)||'missing'
+  preparing.value=false
+}
+function check(){perform(readReport)}
+function compare(){
+  const c=group.value
+  if(!c?.slug||!c.game_domain)return
+  perform(async()=>{
+    const url='https://www.nexusmods.com/games/'+encodeURIComponent(c.game_domain!)+'/collections/'+encodeURIComponent(c.slug!)
+    const reply=await api<{manifest:Manifest}>('collections/import-url',{url,preview:true})
+    if(c.id===id.value)next.value=reply.manifest
+  })
+}
+function applyRevision(){
+  if(!next.value||!confirm('更新本地清单？现有归档会保留，不会自动下载。'))return
+  perform(async()=>{
+    const r=await api<{id:string}>('collections/import',{...next.value,previousUpdate:report.value?.updatedAt})
+    await d.refresh();id.value=r.id;await readReport()
+  })
+}
+function processSelected(){
+  const zone=section.value==='present'
+  if(!selected.value.length||!confirm((zone?'为所选文件创建临时硬链接':'将所选缺项加入下载队列')+'（'+selected.value.length+' 项）？'))return
+  perform(async()=>{
+    const result=await api<{added:number;prepared:number;files:Entry[]}>(zone?'dropzone/prepare':'collections/fill',{collectionId:id.value,keys:selected.value,updatedAt:report.value?.updatedAt})
+    d.notify(zone?'已准备 '+result.prepared+' 项':'已加入 '+result.added+' 项，打开 Nexus 页面后开始解析')
+    selected.value=[]
+    if(zone){files.value=result.files;d.tab='dropzone'}else d.tab='tasks'
+  })
+}
+watch(search,()=>selected.value=[])
+watch(section,()=>{selected.value=[];search.value=''})
 function add(byUrl:boolean){
   perform(async()=>{
     const result=await api<{id:string;total:number}>(byUrl?'collections/import-url':'collections/import',byUrl?{url:url.value}:JSON.parse(manifest.value))
-    await d.refresh();id.value=result.id
+    await d.refresh();id.value=result.id;await readReport()
     d.notify('已导入 '+result.total+' 个文件')
   })
 }
@@ -30,22 +89,26 @@ function zoneAction(action=''){
     if(action==='clean')d.notify('已清理 '+result.removed+' 个临时入口')
   })
 }
-watch(id,()=>report.value=undefined)
-onMounted(()=>{if(props.zone)zoneAction()})
-watch(()=>props.zone,v=>{if(v)zoneAction()})
+watch(id,()=>{if(!working.value)check()})
+onMounted(()=>{if(props.zone)zoneAction();else id.value=d.groups[0]?.id||''})
+watch(()=>props.zone,v=>{if(v)zoneAction();else if(!id.value)id.value=d.groups[0]?.id||'';else check()})
 </script>
 <template>
 <section class="panel active">
-  <h2>{{zone?'Dropzone':'合集管理'}}</h2>
+  <h2>{{zone?'Dropzone':'合集工作台'}}</h2>
   <p v-if="zone" class="hint">通过硬链接将合集归档集中到临时目录，便于拖入管理器。请勿在临时目录编辑归档。</p>
   <template v-else>
     <form class="toolbar" @submit.prevent="add(true)"><input class="spacer" type="url" required placeholder="粘贴 Nexus 合集网址" v-model.trim="url"><button :disabled="working">从链接导入</button></form>
     <details><summary>从 JSON 清单导入</summary><textarea v-model="manifest" rows="5" aria-label="合集清单" placeholder="粘贴含有 items 或 files 的 JSON 清单"></textarea><button :disabled="working||!manifest" @click="add(false)">导入清单</button></details>
   </template>
   <div class="toolbar">
-    <select aria-label="合集" v-model="id"><option value="">选择合集</option><option v-for="c in d.groups" :key="c.id" :value="c.id">{{c.name}} · {{c.total}} 项</option></select>
+    <div v-if="!zone" class="picker">
+      <button v-for="c in d.groups" :key="c.id" :disabled="working" :class="{primary:c.id===id}" @click="id=c.id">{{c.name}} · {{c.total}} 项</button>
+      <p v-if="!d.groups.length" class="hint">导入 Nexus 合集，查看本地完成度与缺失文件。</p>
+    </div>
+    <select v-else :disabled="working" aria-label="合集" v-model="id"><option value="">选择合集</option><option v-for="c in d.groups" :key="c.id" :value="c.id">{{c.name}} · {{c.total}} 项</option></select>
     <template v-if="zone">
-      <button class="primary" :disabled="working||!id" @click="zoneAction('prepare')">准备临时目录</button>
+      <button class="primary" :disabled="working||!id" @click="preparing=true;d.tab='collections'">筛选后准备</button>
       <button :disabled="working||!id" @click="zoneAction('open')">打开目录</button>
       <button class="danger" :disabled="working||!files.length" @click="zoneAction('clean')">清理临时目录</button>
     </template>
@@ -59,15 +122,45 @@ watch(()=>props.zone,v=>{if(v)zoneAction()})
     </tbody>
   </table></div>
   <template v-else-if="report">
-    <h3>{{report.name}} · {{report.total}} 项</h3>
-    <details v-for="(title,k) in sections" :key="k" :open="k!=='present'&&report[k].length>0">
-      <summary>{{title}} · {{report[k].length}}</summary>
-      <p v-for="f in report[k]" :key="f.modId+':'+f.fileId">{{f.modName||f.modId}} · {{f.fileName||f.fileId}} · 版本 {{f.expectedVersion||'—'}} / {{f.localVersion||'—'}} · {{size(f.expectedSize)}} / {{size(f.localSize)}}</p>
-    </details>
+    <div class="toolbar">
+      <h3 class="spacer">{{report.name}} · 修订 {{report.revision||'—'}}</h3>
+      <span>可用 {{report.present.length}} / {{report.total}}</span>
+      <button v-if="group?.slug&&group.game_domain" :disabled="working" @click="compare">比较最新修订</button>
+    </div>
+    <progress :value="report.present.length" :max="report.total||1"></progress>
+    <div v-if="next" class="diff">
+      <strong>修订 {{report.revision}} → {{next.revision}} · {{diff.length}} 处变化</strong>
+      <p v-for="(change,i) in diff" :key="i">{{change}}</p>
+      <button v-if="next.revision>report.revision" :disabled="working" @click="applyRevision">采用新清单</button>
+      <button @click="next=undefined">关闭比较</button>
+    </div>
+    <div class="toolbar">
+      <button v-for="(title,k) in sections" :key="k" :class="{primary:section===k}" @click="section=k">{{title}} {{report[k].length}}</button>
+      <input v-model="search" placeholder="筛选文件" aria-label="筛选文件">
+    </div>
+    <div v-if="section==='present'||section==='missing'" class="toolbar">
+      <button @click="selected=shown.map(x=>x.key)">选择当前列表</button>
+      <button @click="selected=[]">清空选择</button>
+      <button class="primary" :disabled="working||!selected.length||(section==='missing'&&!group?.game_id)" @click="processSelected">{{section==='missing'?'补齐缺项':'准备 Dropzone'}} · {{selected.length}}</button>
+      <span v-if="section==='missing'&&!group?.game_id">需要带游戏编号的清单</span>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Mod 与文件</th><th>本地版本 / 清单</th><th>本地大小 / 清单</th></tr></thead>
+      <tbody><tr v-for="f in shown" :key="f.key">
+        <td><label><input v-if="section==='present'||section==='missing'" type="checkbox" v-model="selected" :value="f.key"> {{f.modName||f.modId}}</label><small>{{f.fileName||f.fileId}}</small></td>
+        <td>{{f.localVersion||'—'}} / {{f.expectedVersion||'—'}}</td>
+        <td>{{size(f.localSize)}} / {{size(f.expectedSize)}}</td>
+      </tr><tr v-if="!shown.length"><td class="empty" colspan="3">当前分类没有符合条件的文件</td></tr></tbody>
+    </table></div>
   </template>
 </section>
 </template>
 <style scoped>
+.picker{display:flex;gap:8px;overflow:auto;max-width:100%;padding:4px 0}
+.picker button{flex:none}
+progress{width:100%;height:9px;accent-color:var(--good);margin:0 0 18px}
+small{display:block;color:var(--muted);overflow-wrap:anywhere}
+.diff{background:var(--panel-2);padding:16px;max-height:260px;overflow:auto;margin-bottom:16px}
 details{margin:18px 0;overflow-wrap:anywhere}
 summary{cursor:pointer;color:var(--accent-text)}
 textarea{display:block;width:100%;margin:12px 0}

@@ -12,6 +12,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
@@ -102,6 +103,7 @@ def run(broken):
             a,b=report['rows']
             assert a['decision']=='confirmed' and b['decision']=='unknown'
             assert len(request('api/index')['files'])==1
+            assert request('api/check-duplicate',dict(gameDomain='demo',modId='5'))['libraryCount']==1
             assert request('api/meta/image/'+a['image'])==png
             assert all((downloads/n).read_bytes()==buf.getvalue() for n in ('a.zip','b.zip'))
             con=sqlite3.connect(db)
@@ -155,6 +157,23 @@ def run(broken):
             a,b=request('api/health')['rows']
             assert '大小不符' in a['issues'] and '文件缺失' in b['issues']
             print('Cache retry, duplicates, missing file, mismatch, candidates and conflicting undo passed')
+            assert request('api/check-duplicate',dict(gameDomain='demo',modId='5'))['libraryCount']==0
+            batch=dict(name='Smoke',slug='smoke',gameDomain='demo',gameId=1,revision=2,
+                       items=[dict(modId='21',fileId='31',filename='one.zip'),dict(modId='22',fileId='32',filename='two.zip')])
+            collection=request('api/collections/import',batch)['id']
+            check=request('api/collections/check?id='+urllib.parse.quote(collection))
+            assert check['missingCount']==2
+            pick=dict(collectionId=collection,updatedAt=check['updatedAt'],keys=[check['missing'][0]['key']])
+            for route,bad in [('api/collections/fill',dict(pick,updatedAt=0)),('api/dropzone/prepare',pick)]:
+                try:
+                    request(route,bad)
+                    raise AssertionError('Invalid selection accepted')
+                except urllib.error.HTTPError as e:
+                    assert e.code==400
+            assert request('api/collections/fill',pick)['added']==1
+            jobs=request('api/queue')['jobs']
+            assert len(jobs)==1 and jobs[0]['filename']=='one.zip'
+            print('Collection selection, stale preview and Dropzone rejection passed')
             request('api/exit',{})
             p.wait(timeout=10)
             print('Backup, intent, landing, automatic metadata, cover cache and privacy passed')

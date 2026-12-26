@@ -113,7 +113,7 @@ internal sealed class MainWindow : Form
                     {
                         await Task.Delay(150);
                         await view.ExecuteScriptAsync("if(!document.querySelector('#panel-tasks'))document.querySelector('[data-tab=tasks]')?.click()");
-                        if (await view.ExecuteScriptAsync("document.querySelectorAll('#status-chips .chip').length === 4 && !!document.querySelector('#queue-box article')") != "true") continue;
+                        if (await view.ExecuteScriptAsync("!!document.querySelector('.game-book') && !!document.querySelector('#queue-box article')") != "true") continue;
                         for (int k = 0; k < 40; k++)
                         {
                             await Task.Delay(100);
@@ -132,7 +132,11 @@ internal sealed class MainWindow : Form
                                     var result = await view.ExecuteScriptAsync("document.querySelectorAll('main .panel.active').length===1 && window.uiErrors.length===0");
                                     if(result!="true")throw new InvalidOperationException("Tab failed: "+tab);
                                 }
-                                var detail=await view.ExecuteScriptAsync("document.querySelector('tr.row')?.click(); !!document.querySelector('tr.row')");
+                                if (await view.ExecuteScriptAsync("!!document.querySelector('.game-book')")!="true")
+                                    throw new InvalidOperationException("Shelf missing");
+                                await view.ExecuteScriptAsync("document.querySelector('.game-book').click()");
+                                await Task.Delay(150);
+                                var detail=await view.ExecuteScriptAsync("document.querySelector('tr.row')?.click(); document.querySelectorAll('#status-chips .chip').length===4 && !!document.querySelector('tr.row')");
                                 if(detail!="true")throw new InvalidOperationException("Library row missing");
                                 await Task.Delay(100);
                                 if(await view.ExecuteScriptAsync("!!document.querySelector('.archive-detail')")!="true")throw new InvalidOperationException("Details missing");
@@ -144,7 +148,7 @@ internal sealed class MainWindow : Form
                                 if (Visible || !tray.IsRegistered()) throw new InvalidOperationException("Tray registration failed");
                                 tray.ProcessMessage(TrayIcon.Callback, 0x202);
                                 if (!Visible) throw new InvalidOperationException("Tray restore failed");
-                                File.WriteAllText(Path.Combine(Router.DataDir, "ui.ok"), "queue paused; six tabs mounted; tray verified");
+                                File.WriteAllText(Path.Combine(Router.DataDir, "ui.ok"), "queue paused; seven tabs mounted; tray verified");
                                 break;
                             }
                         }

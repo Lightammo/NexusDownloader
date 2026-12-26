@@ -9,7 +9,7 @@
 <body>
   <header class="top">
     <div class="brand">
-      <span class="logo" aria-hidden="true">M</span>
+      <img src="icons/icon48.png" width="36" height="36" alt="">
       <div class="brand-text">
         <h1>ModTrace</h1>
         <p id="versionLine">IDM 接管</p>
@@ -21,42 +21,14 @@
     </div>
   </header>
 
-  <section class="card status" aria-label="连接状态">
-    <div class="status-grid">
-      <div class="status-item">
-        <span class="label">本地桥接</span>
-        <b id="hostState" class="value">检测中…</b>
-      </div>
-      <div class="status-item">
-        <span class="label">IDM</span>
-        <b id="idmState" class="value">—</b>
-      </div>
-      <div class="status-item">
-        <span class="label">本地助手</span>
-        <b id="modtraceState" class="value">检测中…</b>
-      </div>
-    </div>
-    <div class="path-row">
-      <span class="label">下载到</span>
-      <span id="dirState" class="value path" title="">—</span>
-    </div>
-    <div class="path-row">
-      <span class="label">合集目录</span>
-      <span id="collectionDirState" class="value path" title="">—</span>
-    </div>
-    <div class="config-row">
-      <span class="config-hint">修改配置后点“刷新状态”</span>
-      <button id="openConfigBtn" class="mini" type="button" title="打开 native-host/config.json" disabled>打开配置文件</button>
-    </div>
-    <p id="hostHint" class="notice" role="status" hidden></p>
+  <section class="context">
+    <div class="eyebrow" id="pageType">当前页面</div>
+    <h2 id="pageName">读取页面中…</h2>
+    <p id="pageHint" aria-live="polite"></p>
+    <progress id="completion" hidden></progress>
   </section>
-
-  <section class="block">
-    <div class="section-head">
-      <h2 class="section-title">接管规则</h2>
-      <span class="section-note">修改后即时生效</span>
-    </div>
-    <div id="toggles" class="toggles">
+  <p id="hostHint" class="notice" role="status" hidden></p>
+  <div id="toggles">
       <label class="switch">
         <span class="switch-copy">
           <span class="switch-title">启用接管</span>
@@ -67,6 +39,9 @@
           <i aria-hidden="true"></i>
         </span>
       </label>
+    <details class="advanced">
+      <summary>下载与隐私设置</summary>
+
       <label class="switch">
         <span class="switch-copy">
           <span class="switch-title">Manual download 直接下载</span>
@@ -98,8 +73,6 @@
         </span>
       </label>
 
-      <details class="advanced">
-        <summary>高级设置</summary>
         <label class="switch">
           <span class="switch-copy">
             <span class="switch-title">拦截所有站内下载</span>
@@ -110,9 +83,19 @@
             <i aria-hidden="true"></i>
           </span>
         </label>
-      </details>
+
+    </details>
+  </div>
+  <p id="settingsMsg" class="inline-msg" role="status"></p>
+  <section class="events block">
+    <div class="events-head">
+      <h2 class="section-title">最近记录</h2>
+      <span class="events-actions">
+
+        <button id="clearBtn" class="link" type="button">清空记录</button>
+      </span>
     </div>
-    <p id="settingsMsg" class="inline-msg" role="status"></p>
+    <ul id="eventList" class="event-list"></ul>
   </section>
 
   <details class="tool" id="manualTool">
@@ -144,20 +127,40 @@
     <p id="pairMsg" role="status"></p>
   </details>
 
-  <section class="events block">
-    <div class="events-head">
-      <h2 class="section-title">最近记录</h2>
-      <span class="events-actions">
-        <button id="diagBtn" class="link" type="button">复制诊断</button>
-        <button id="clearBtn" class="link" type="button">清空记录</button>
-      </span>
+  <details class="advanced">
+    <summary>高级设置与诊断</summary>
+    <div class="status-grid">
+      <div class="status-item">
+        <span class="label">下载服务</span>
+        <b id="hostState" class="value">检测中…</b>
+      </div>
+      <div class="status-item">
+        <span class="label">IDM</span>
+        <b id="idmState" class="value">—</b>
+      </div>
+      <div class="status-item">
+        <span class="label">资源库</span>
+        <b id="modtraceState" class="value">检测中…</b>
+      </div>
     </div>
-    <ul id="eventList" class="event-list"></ul>
-  </section>
+    <div class="path-row">
+      <span class="label">下载到</span>
+      <span id="dirState" class="value path" title="">—</span>
+    </div>
+    <div class="path-row">
+      <span class="label">合集目录</span>
+      <span id="collectionDirState" class="value path" title="">—</span>
+    </div>
+    <div class="config-row">
+      <span class="config-hint">修改配置后点“刷新状态”</span>
+      <button id="openConfigBtn" class="mini" type="button" title="打开下载配置" disabled>打开配置文件</button>
+    </div>
 
+    <button id="diagBtn" class="link" type="button">复制诊断</button>
+  </details>
   <footer class="bottom">
     <button id="refreshBtn" class="ghost" type="button">刷新状态</button>
-    <button id="openDirBtn" class="ghost" type="button">打开下载目录</button>
+    <button id="openDirBtn" class="primary" type="button">打开下载目录</button>
   </footer>
 
   <script src="popup.js"></script>

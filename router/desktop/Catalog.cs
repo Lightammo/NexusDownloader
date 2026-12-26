@@ -30,7 +30,10 @@ internal sealed partial class Router
     }
     private object Index(string? game, IQueryCollection q)
     {
-        var assets = Rows("SELECT * FROM assets LEFT JOIN asset_media USING(path)").ToDictionary(x=>Text(x,"path"),StringComparer.OrdinalIgnoreCase);
+        var assets = Rows("""
+            SELECT a.*,m.image,m.state,d.page,d.collection_id,d.revision,d.source
+            FROM assets a LEFT JOIN asset_media m USING(path) LEFT JOIN download_attempts d ON d.id=a.attempt
+            """).ToDictionary(x=>Text(x,"path"),StringComparer.OrdinalIgnoreCase);
         var files = JsonSerializer.SerializeToNode(store.Index())!.AsArray().OfType<JsonObject>().ToList();
         var names = Rows("SELECT game_domain,name FROM game_meta").ToDictionary(Game, x => Text(x, "name"));
         string Name(string g) => names.GetValueOrDefault(g) is { Length: > 0 } n ? n : g == "" ? "未识别游戏" : g;
@@ -65,6 +68,13 @@ internal sealed partial class Router
             row["integrity"] = Obj(new { kind = "unchecked", label = "未核对" });
             var asset = assets.GetValueOrDefault(Text(row,"path"));
             row["identityState"] = Text(asset,"decision");
+            row["sourcePage"] = Text(asset,"page");
+            row["sourceRevision"] = Num(asset,"revision");
+            row["sourceKind"] = Text(asset,"source");
+            row["occupied"] = locations[id].Any() ? locations[id].Sum(l => Num(l,"size")) : Num(row,"size");
+            row["gameArt"] = "/api/meta/image/game-" + Game(row) + ".jpg";
+            if (!Regex.IsMatch(Game(row),"^[a-z0-9_-]{2,64}$") || !File.Exists(Path.Combine(DataDir,"meta","game-"+Game(row)+".jpg")))
+                row.Remove("gameArt");
             row["evidence"] = Text(asset,"evidence");
             if (Text(asset,"author") != "") row["author"] = Text(asset,"author");
             if (Text(asset,"title") != "") row["mod_name"] = Text(asset,"title");
@@ -174,7 +184,9 @@ internal sealed partial class Router
                 return new
                 {
                     ok = true,
-                    exists = found || File.Exists(disk),
+                    exists = found || (Filename(b)!="" && File.Exists(disk)),
+                    libraryCount = FileId(b)=="" && Game(b)!="" && Mod(b)!="" ?
+                        Rows("SELECT * FROM file_index WHERE game_domain=$0 AND mod_id=$1 AND status='present'", Game(b), Mod(b)).Count(Indexed) : 0,
                     path = found ? Text(local, "path") : disk,
                     version = Text(local, "version"),
                     gameDomain = Game(b),
@@ -207,6 +219,7 @@ internal sealed partial class Router
             case "GET /api/meta": return new { ok = true, items = Rows("SELECT * FROM mod_meta") };
             case "GET /api/collections": return new { ok = true, collections = Collections() };
             case "POST /api/meta/sync": case "POST /api/collections/import": return Atomic(() => Manifest(b));
+            case "POST /api/collections/fill": return Route("POST /api/queue/submit",MissingBatch(b),q);
             case "GET /api/collections/check": return CheckCollection(q["id"].ToString());
             default: return ArchiveAction(route, b);
         }
