@@ -274,7 +274,7 @@ const COLLECTION_QUERY = `query CollectionRevision ($slug: String!, $domainName:
     slug
     name
     collectionStatus
-    game { domainName id }
+    game { domainName id name }
     latestPublishedRevision { id revisionNumber modCount totalSize }
   }
   collectionRevision (slug: $slug, domainName: $domainName, revision: $revision, viewAdultContent: $adult) {
@@ -296,6 +296,7 @@ const COLLECTION_QUERY = `query CollectionRevision ($slug: String!, $domainName:
         size
         sizeInBytes
         uri
+        detectedFileExtension
         category
         mod { modId name author status adultContent }
       }

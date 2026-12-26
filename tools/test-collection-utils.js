@@ -214,6 +214,17 @@ test('normalizeCollectionRevision flattens the rows the panel needs', () => {
   assert.equal(clarity.pageUrl, 'https://www.nexusmods.com/monsterhunterworld/mods/3004?tab=files&file_id=20215');
 });
 
+test('opaque Nexus storage paths become stable archive names, never raw paths', () => {
+  const data = samplePayload();
+  const file = data.revision.modFiles[0].file;
+  Object.assign(file,{uri:'5d/5e/5f/example',name:'Textures',detectedFileExtension:'.ZIP'});
+  const row = () => C.normalizeCollectionRevision(data,{}).items[0];
+  assert.equal(row().uri,'Textures-'+file.modId+'-'+file.fileId+'.zip');
+  file.detectedFileExtension='exe';
+  assert.equal(row().available,false);
+  assert.equal(row().uri,'');
+});
+
 test('normalizeCollectionRevision falls back to size (KB) when sizeInBytes is null', () => {
   const out = C.normalizeCollectionRevision(samplePayload(), {});
   const fatalis = out.items.find((item) => item.fileId === '17858');

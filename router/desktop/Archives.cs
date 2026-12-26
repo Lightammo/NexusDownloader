@@ -78,6 +78,17 @@ internal sealed partial class Router
         var data = await response.Content.ReadFromJsonAsync<JsonObject>();
         return data?["data"] ?? throw new ArgumentException("Nexus 未返回有效数据");
     }
+    private static string CollectionArchive(JsonObject file)
+    {
+        var uri = Text(file,"uri");
+        if (Archive(uri) && Clean(uri)==uri) return uri;
+        var ext = Text(file,"detectedFileExtension").TrimStart('.').ToLowerInvariant();
+        if (ext is not ("zip" or "7z" or "rar" or "fomod")) return "";
+        var title = Clean(Text(file,"name"),130);
+        if (Archive(title)) title = Path.GetFileNameWithoutExtension(title);
+        return Clean($"{title}-{Mod(file)}-{FileId(file)}.{ext}");
+    }
+
     private async Task<object> ImportUrl(JsonObject body)
     {
         var url = Text(body, "url");
@@ -86,9 +97,9 @@ internal sealed partial class Router
         string domain = match.Groups[1].Value, slug = match.Groups[2].Value;
         var data = await Graph("""
             query($slug:String!,$domainName:String,$revision:Int){
-              collection(slug:$slug,domainName:$domainName){name game{id domainName}}
+              collection(slug:$slug,domainName:$domainName){name game{id domainName name}}
               collectionRevision(slug:$slug,domainName:$domainName,revision:$revision){
-                id revisionNumber totalSize modFiles{file{fileId modId version sizeInBytes uri mod{name author}}}
+                id revisionNumber totalSize modFiles{file{fileId modId name detectedFileExtension version sizeInBytes uri mod{name author}}}
               }
             }
             """, new { slug, domainName = domain, revision = int.TryParse(match.Groups[3].Value, out var n) ? n : (int?)null }, true);
@@ -99,7 +110,7 @@ internal sealed partial class Router
             {
                 modId = Mod(file),
                 fileId = FileId(file),
-                uri = Filename(file),
+                uri = CollectionArchive(file),
                 modName = Text(file["mod"], "name"),
                 author = Text(file["mod"], "author"),
                 version = Text(file, "version"),
@@ -110,6 +121,7 @@ internal sealed partial class Router
             slug,
             gameDomain = domain,
             gameId = Text(data["collection"]?["game"], "id"),
+            gameName = Text(data["collection"]?["game"], "name"),
             pageUrl = url.Split('?')[0],
             name = Text(data["collection"], "name"),
             revision = Num(rev, "revisionNumber"),

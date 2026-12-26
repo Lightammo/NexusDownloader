@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, computed, onMounted } from 'vue'
+import { ref, watch, computed, onMounted, onUnmounted } from 'vue'
 import { api,useDesktop,size } from './store'
 const props=defineProps<{zone:boolean}>()
 const d=useDesktop(),id=ref(''),url=ref(''),manifest=ref(''),working=ref(false)
@@ -19,6 +19,25 @@ const preparing=ref(false)
 const group=computed(()=>d.groups.find(c=>c.id===id.value))
 const section=ref<Section>('missing'), selected=ref<string[]>([]), next=ref<Manifest>()
 const search=ref('')
+const pendingBytes=computed(()=>report.value?.missing.reduce((sum,x)=>sum+Math.max(x.expectedSize,0),0)||0)
+let timer=0,polling=false
+async function updateProgress(){
+  const current=report.value,target=id.value
+  if(!current?.missing.length||props.zone||working.value||polling||next.value||document.hidden)return
+  polling=true
+  try{
+    const fresh=await api<Report>('collections/check?id='+encodeURIComponent(target))
+    if(report.value!==current||working.value||next.value||props.zone||target!==id.value)return
+    if(current.updatedAt!==fresh.updatedAt){selected.value=[];search.value=''}
+    report.value=fresh
+    const keys=new Set(fresh[section.value].map(x=>x.key))
+    selected.value=selected.value.filter(k=>keys.has(k))
+    if(!fresh.missing.length&&section.value==='missing')section.value='present'
+  }catch{d.notify('进度刷新失败，请检查桌面连接')}
+  finally{polling=false}
+}
+onMounted(()=>{timer=window.setInterval(updateProgress,8000)})
+onUnmounted(()=>window.clearInterval(timer))
 const shown=computed(()=>report.value?.[section.value].filter(x=>(x.modName+' '+x.fileName).toLowerCase().includes(search.value.trim().toLowerCase()))||[])
 const diff=computed(()=>{
   if(!next.value||!report.value)return []
@@ -68,7 +87,7 @@ function processSelected(){
     const result=await api<{added:number;prepared:number;files:Entry[]}>(zone?'dropzone/prepare':'collections/fill',{collectionId:id.value,keys:selected.value,updatedAt:report.value?.updatedAt})
     d.notify(zone?'已准备 '+result.prepared+' 项':'已加入 '+result.added+' 项，打开 Nexus 页面后开始解析')
     selected.value=[]
-    if(zone){files.value=result.files;d.tab='dropzone'}else d.tab='tasks'
+    if(zone){files.value=result.files;d.tab='dropzone'}
   })
 }
 watch(search,()=>selected.value=[])
@@ -125,6 +144,8 @@ watch(()=>props.zone,v=>{if(v)zoneAction();else if(!id.value)id.value=d.groups[0
     <div class="toolbar">
       <h3 class="spacer">{{report.name}} · 修订 {{report.revision||'—'}}</h3>
       <span>可用 {{report.present.length}} / {{report.total}}</span>
+      <span v-if="report.missing.length">待下载 {{report.missing.length}} 项 · 已知 {{size(pendingBytes)}}</span>
+      <button v-if="report.missing.length" @click="d.tab='tasks'">查看下载任务</button>
       <button v-if="group?.slug&&group.game_domain" :disabled="working" @click="compare">比较最新修订</button>
     </div>
     <progress :value="report.present.length" :max="report.total||1"></progress>
@@ -149,7 +170,7 @@ watch(()=>props.zone,v=>{if(v)zoneAction();else if(!id.value)id.value=d.groups[0
       <tbody><tr v-for="f in shown" :key="f.key">
         <td><label><input v-if="section==='present'||section==='missing'" type="checkbox" v-model="selected" :value="f.key"> {{f.modName||f.modId}}</label><small>{{f.fileName||f.fileId}}</small></td>
         <td>{{f.localVersion||'—'}} / {{f.expectedVersion||'—'}}</td>
-        <td>{{size(f.localSize)}} / {{size(f.expectedSize)}}</td>
+        <td>{{f.localSize<0?'—':size(f.localSize)}} / {{f.expectedSize>0?size(f.expectedSize):'未知'}}</td>
       </tr><tr v-if="!shown.length"><td class="empty" colspan="3">当前分类没有符合条件的文件</td></tr></tbody>
     </table></div>
   </template>

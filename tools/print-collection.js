@@ -26,7 +26,7 @@ const QUERY = `query CollectionRevision ($slug: String!, $domainName: String, $r
       updatePolicy
       fileId
       file {
-        fileId modId name version size sizeInBytes uri category
+        fileId modId name version size sizeInBytes uri detectedFileExtension category
         mod { modId name author status adultContent }
       }
     }

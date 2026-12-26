@@ -13,13 +13,18 @@ const hashes=ref(false)
 const categories=['文件已变化','身份未确认','缺少封面','元数据不全','文件缺失','大小不符','重复副本']
 const rows=computed(()=>report.value?.rows||[])
 const selected=computed(()=>rows.value.filter(a=>a.selected))
-const visible=computed(()=>rows.value.filter(a=>!filter.value||a.issues.includes(filter.value)))
+const collection=ref(''), problemsOnly=ref(false)
+const collections=computed(()=>Array.from(new Set(rows.value.map(a=>a.collection_id).filter(Boolean))).sort())
+const scoped=computed(()=>rows.value.filter(a=>!collection.value||a.collection_id===collection.value))
+const problems=computed(()=>scoped.value.filter(a=>a.issues.length))
+const visible=computed(()=>(problemsOnly.value?problems.value:scoped.value).filter(a=>!filter.value||a.issues.includes(filter.value)))
 let timer=0, closed=false
 async function load(){
   clearTimeout(timer)
   const r=await api<Report>('health')
   if(closed)return
   report.value=r
+  if(!collections.value.includes(collection.value))collection.value=''
   if(r.caring)timer=window.setTimeout(()=>d.run(load),1600)
   else await Promise.all([d.refresh(),d.connect()])
 }
@@ -50,7 +55,15 @@ onUnmounted(()=>{closed=true;clearTimeout(timer)})
   </div>
   <p v-if="report?.total" role="status">{{report.caring?'正在整理':'上次整理'}} {{report.done}} / {{report.total}}　{{report.failures}} 项需复查　{{report.lastError}}</p>
   <div class="toolbar">
-    <button v-for="key in ['',...categories]" :key="key" :class="{primary:filter===key}" @click="filter=key;limit=60">{{key||'全部'}} {{rows.filter(a=>!key||a.issues.includes(key)).length}}</button>
+    <select v-model="collection" aria-label="按来源合集筛选" @change="limit=60;filter='';rows.forEach(a=>a.selected=false)">
+      <option value="">所有来源</option><option v-for="c in collections" :key="c">{{c}}</option>
+    </select>
+    <strong>已核对 {{scoped.length-problems.length}} / {{scoped.length}}</strong>
+    <label><input type="checkbox" v-model="problemsOnly" @change="limit=60">只看待处理 {{problems.length}}</label>
+    <span v-if="collection">筛选仅影响列表，整理任务仍处理全库</span>
+  </div>
+  <div class="toolbar">
+    <button v-for="key in ['',...categories]" :key="key" :class="{primary:filter===key}" @click="filter=key;limit=60">{{key||'全部'}} {{key?problems.filter(a=>a.issues.includes(key)).length:problemsOnly?problems.length:scoped.length}}</button>
   </div>
   <button v-if="selected.length" :disabled="report?.caring||selected.length>200" @click="accept(selected)">预览并确认所选 {{selected.length}} 项（上限 200）</button>
   <p v-if="!visible.length" class="empty">{{rows.length?'这一类没有待处理项':'扫描下载目录后，可在这里核对归档身份和副本。'}}</p>

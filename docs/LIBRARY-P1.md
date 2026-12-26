@@ -6,6 +6,12 @@ Edge 在 Content Patcher 页面实测显示已入库的一个文件。运行 `no
 
 ## 导航与界面草图
 
+### German Textures 真实下载验收
+
+使用空白隔离库导入 [German Textures](https://www.nexusmods.com/games/stardewvalley/collections/d0admz) 第 1 修订。三个必选文件为 196838、196843、196840，共 454560 字节。桌面补齐队列经浏览器会话解析并交给 IDM，三份 ZIP 均通过 CRC 检查。重新导入同一修订后可用 3/3，版本、大小差异均为零，三个封面接口均返回 200，整理中心无异常。没有安装或解压到游戏目录。
+
+Nexus 的部分 uri 是内部对象路径。若没有可直接使用的归档名，桌面与扩展采用显示名、Mod 编号、文件编号及已检测的归档扩展名生成本地名称。身份仍按游戏、Mod 和文件编号核对。可用 `node tools/print-collection.js stardewvalley d0admz 1` 只读复查。此样本没有可选文件，未覆盖跨修订升级和大型合集。
+
 保留深色侧栏。游戏书架和高密度表格是资源库的两种视图，沿用同一游戏、搜索和排序条件。下载任务、合集、整理中心、Dropzone、浏览记录、设置保留独立入口。
 
 ```

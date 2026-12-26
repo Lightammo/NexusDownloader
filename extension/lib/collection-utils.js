@@ -177,6 +177,7 @@
       name: text(collection.name) || text(opts.slug),
       gameDomain,
       gameId,
+      gameName: text(collection.game && collection.game.name),
       status: text(collection.collectionStatus),
       revision: Number(revision.revisionNumber) || 0,
       revisionId: digits(revision.id),
@@ -222,6 +223,13 @@
         }
       }
 
+      const raw = text(file && file.uri);
+      const ext = text(file && file.detectedFileExtension).replace(/^\.+/, '').toLowerCase();
+      const title = sanitizeFilename(text(file && file.name),130).replace(/\.(zip|7z|rar|fomod)$/i,'');
+      const archive = /\.(zip|7z|rar|fomod)$/i.test(raw) && sanitizeFilename(raw) === raw
+        ? raw : /^(zip|7z|rar|fomod)$/.test(ext) && modId && fileId
+          ? sanitizeFilename(title + '-' + modId + '-' + fileId + '.' + ext) : '';
+      if (available && !archive) { available = false; reason = 'unknown-archive'; }
       items.push({
         key,
         gameId,
@@ -230,7 +238,7 @@
         modName: text(mod.name) || text(file && file.name) || ('mod ' + (modId || '?')),
         author: text(mod.author),
         fileName: text(file && file.name),
-        uri: text(file && file.uri),
+        uri: archive,
         version: text(file && file.version) || text(entry.version),
         exactBytes: Number(file && file.sizeInBytes) || 0,
         sizeKb,

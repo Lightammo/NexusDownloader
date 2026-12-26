@@ -13,8 +13,10 @@ const shelves=computed(()=>{
   }
   return Array.from(groups,([game,files])=>{
     const present=files.filter(f=>f.status==='present'&&f.sizeCheck?.verdict!=='mismatch')
-    const art=[files[0].gameArt,...present.map(f=>f.image)].find(url=>url&&!failed.value.has(url))
-    return {game,name:files[0].gameName,art,total:files.length,available:present.length,
+    const covers=[...new Set([files[0].gameArt,...present.map(f=>f.image)].filter((url):url is string=>!!url&&!failed.value.has(url)))]
+    const art=covers.slice(0,files[0].gameArt===covers[0]?1:3)
+    const collections=new Set(files.flatMap(f=>f.sourceCollections?.map(c=>c.id)||[])).size
+    return {game,name:files[0].gameName,art,collections,total:files.length,available:present.length,
       bytes:present.reduce((n,f)=>n+(f.occupied||f.size),0),
       issues:files.filter(f=>f.status!=='present'||!f.image||!f.author||!f.mod_name||f.copies>1||f.sizeCheck?.verdict==='mismatch').length}
   })
@@ -24,13 +26,15 @@ const shelves=computed(()=>{
 <div v-if="shelves.length" class="shelves">
   <button v-for="s in shelves" :key="s.game" class="game-book" @click="d.game=s.game">
     <div class="art">
-      <img v-if="s.art" :src="s.art" loading="lazy" alt="" @error="failed.add(s.art!)">
+      <div v-if="s.art.length" class="covers">
+        <img v-for="url in s.art" :key="url" :src="url" loading="lazy" alt="" @error="failed.add(url)">
+      </div>
       <span v-else class="initial">{{s.name.slice(0,2).toUpperCase()}}</span>
       <span v-if="s.issues" class="pending">{{s.issues}} 项待查</span>
       <strong>{{s.name}}</strong>
     </div>
     <div class="facts">
-      <span>{{s.total}} 个文件</span><span title="按可用文件的副本路径合计">{{size(s.bytes)}}</span>
+      <span>{{s.total}} 个文件<span v-if="s.collections"> · {{s.collections}} 个合集</span></span><span title="按可用文件的副本路径合计">{{size(s.bytes)}}</span>
     </div>
     <div class="meter"><i :style="{width:100*s.available/s.total+'%'}"></i></div>
     <div class="facts availability"><span>可用 {{s.available}} / {{s.total}}</span><span>{{Math.round(100*s.available/s.total)}}%</span></div>
@@ -48,7 +52,10 @@ const shelves=computed(()=>{
 .game-book:hover{border-color:var(--accent);background:var(--panel-2)}
 .art{aspect-ratio:1.52;position:relative;display:grid;place-items:center;background:#222c49;isolation:isolate}
 .art:after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 32%,#10131bf2);z-index:-1}
-.art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.covers{position:absolute;inset:0;display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,minmax(0,1fr));grid-auto-columns:1fr;gap:2px;z-index:-2}
+.covers img{width:100%;height:100%;object-fit:cover}
+.covers img:first-child{grid-row:span 2;grid-column:span 2}
+.covers img:nth-child(2):last-child{grid-row:span 2}
 .initial{font-size:68px;font-weight:800;color:#687da8}
 .art strong{position:absolute;bottom:14px;left:16px;right:16px;color:white;font-size:22px;white-space:normal;overflow-wrap:anywhere}
 .pending{position:absolute;top:12px;right:12px;background:#10131be6;color:var(--warn);padding:4px 9px;border-radius:6px;font-size:12px}

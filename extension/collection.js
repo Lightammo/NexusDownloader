@@ -641,11 +641,12 @@
         name: state.meta.name,
         gameId: state.meta.gameId,
         gameDomain: state.meta.gameDomain,
+        gameName: state.meta.gameName,
         revision: state.meta.revision,
         revisionId: state.meta.revisionId,
         modCount: state.meta.modCount,
         totalSize: state.meta.totalSize,
-        pageUrl: location.href
+        pageUrl: location.origin + location.pathname
       },
       items: state.items.map((item) => ({
         modId: item.modId,

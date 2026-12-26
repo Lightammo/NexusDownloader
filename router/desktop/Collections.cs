@@ -17,6 +17,12 @@ internal sealed partial class Router
         if (b.ContainsKey("previousUpdate") && Num(One("SELECT updated_at FROM collection_meta WHERE id=$0",id),"updated_at")!=Num(b,"previousUpdate"))
             throw new ArgumentException("本地合集已更新，请重新比较");
         if (items.Count == 0) throw new ArgumentException("合集文件列表为空");
+        if (game!="" && Text(meta,"gameName")!="" && Text(meta,"gameId")!="")
+            Run("""
+                INSERT INTO game_meta(game_domain,game_id,name,updated_at) VALUES($0,$1,$2,$3)
+                ON CONFLICT(game_domain) DO UPDATE SET name=excluded.name,game_id=excluded.game_id,updated_at=excluded.updated_at
+                WHERE game_meta.name IN ('',game_meta.game_domain) AND game_meta.game_id IN ('',excluded.game_id)
+                """,game,Text(meta,"gameId"),Text(meta,"gameName"),Now);
         Run("""
             INSERT INTO collection_meta(id,slug,name,game_id,game_domain,revision,revision_id,mod_count,total_size,page_url,updated_at)
             VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
