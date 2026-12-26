@@ -20,7 +20,7 @@ internal sealed partial class LibraryStore(string path)
             using var version = connection.CreateCommand();
             version.CommandText = "PRAGMA user_version";
             var schema = Convert.ToInt32(version.ExecuteScalar());
-            if (schema is < 2 or > 6) throw new InvalidDataException();
+            if (schema is < 2 or > 7) throw new InvalidDataException();
             return connection;
         }
         catch { connection.Dispose(); throw; }
@@ -114,6 +114,8 @@ internal sealed partial class LibraryStore(string path)
             SELECT l.game_domain, l.mod_id, l.file_id, l.collection_id AS id,
                    coalesce(nullif(cm.name, ''), l.collection_id) AS name
             FROM collection_file_links l LEFT JOIN collection_meta cm ON cm.id = l.collection_id
+            WHERE cm.id IS NULL OR EXISTS(SELECT 1 FROM collection_files f WHERE
+                (f.collection_id,f.game_domain,f.mod_id,f.file_id)=(l.collection_id,l.game_domain,l.mod_id,l.file_id))
             ORDER BY l.added_at DESC
             """;
         var tags = Read(command).ToLookup(

@@ -121,7 +121,9 @@ internal sealed partial class Router
                 await res.SendFileAsync(Path.Combine(DataDir, "meta", file)); return;
             }
             object result;
-            if (req.Method == "POST" && path is "/api/collections/import-url" or "/api/index/identify" or "/api/index/identify-loose" or "/api/index/check-size" or "/api/meta/enrich")
+            if (req.Method=="POST" && path=="/api/index/compare-local")
+                result=await CompareLocal(body,ctx.RequestAborted);
+            else if (req.Method == "POST" && path is "/api/collections/import-url" or "/api/index/identify" or "/api/index/identify-loose" or "/api/index/check-size" or "/api/meta/enrich")
                 result = await Online(path, body);
             else lock (gate) result = Route(req.Method + " " + path, body, req.Query);
             await res.WriteAsJsonAsync(result);

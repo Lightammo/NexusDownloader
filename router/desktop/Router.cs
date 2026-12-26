@@ -92,7 +92,7 @@ internal sealed partial class Router(int port) : IDisposable
             store.Migrate();
             db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
             db.Open();
-            if (Num(One("PRAGMA user_version"), "user_version") != 6) throw new InvalidDataException("无法识别数据库版本");
+            if (Num(One("PRAGMA user_version"), "user_version") != 7) throw new InvalidDataException("无法识别数据库版本");
             Run("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000");
             settings = Load(Path.Combine(DataDir, "config.json"));
             Reload();

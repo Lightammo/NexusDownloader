@@ -25,16 +25,28 @@ const actions=[
   ['同步 IDM 记录','index/sync'],['用 IDM 记录回填编号','index/idm-backfill'],['识别散装条目','index/identify-loose'],['核对文件大小','index/check-size']
 ]
 const labels:Record<string,string>={'':'全部',present:'已落盘',pending:'等待落盘',missing:'缺失'}
+const reference=ref('')
 const subset=computed(()=>d.files.filter(f=>(d.game===null||f.gameDomain===d.game)
+ &&(!reference.value||f.referenceState===reference.value)
  &&(!source.value||(source.value==='loose'?!f.sourceCollections.length:f.sourceCollections.some(t=>t.id===source.value)))
  &&(!q.value||[f.mod_name,f.filename,f.mod_id,f.author,f.path].join(' ').toLowerCase().includes(q.value.trim().toLowerCase()))))
 const counts=computed(()=>Object.fromEntries(Object.keys(labels).map(s=>[s,subset.value.filter(f=>!s||s===f.status).length])))
 const rows=computed(()=>subset.value.filter(r=>!status.value||r.status===status.value).sort((a,b)=>sort.value==='size'?b.size-a.size:
   sort.value==='name'?(a.mod_name||a.filename).localeCompare(b.mod_name||b.filename,'zh-CN'):b.downloaded_at-a.downloaded_at))
 const pages=computed(()=>Math.max(1,Math.ceil(rows.value.length/100)))
-watch([q,source,status,sort,()=>d.game],()=>{page.value=1;expanded.value=''})
+watch([q,reference,source,status,sort,()=>d.game],()=>{page.value=1;expanded.value=''})
 watch(pages,n=>page.value=Math.min(n,page.value))
 const key=(f:Archive)=>[f.gameDomain,f.mod_id,f.file_id].join('|')
+const comparison=ref('')
+watch(expanded,()=>comparison.value='')
+function compareLocal(f:Archive){
+  d.run(async()=>{
+    const r=await api<{matches:string[]}>('index/compare-local',{gameDomain:f.gameDomain,modId:f.mod_id,fileId:f.file_id})
+    if(expanded.value===key(f))comparison.value=r.matches.length
+      ?'与已确认的文件 '+r.matches.join('、')+' 内容一致（SHA-256）。原身份与引用未更改。'
+      :'未找到同一 Mod 下内容一致的已确认归档。'
+  })
+}
 const toggle=(f:Archive)=>expanded.value=expanded.value===key(f)?'':key(f)
 function url(f:Archive){
   return f.nexusPage||f.sourcePage||''
@@ -83,8 +95,10 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
   <div class="toolbar index-toolbar">
     <div class="search-box"><input id="search" v-model="q" ref="search" type="search" aria-label="搜索资源库" placeholder="搜索 Mod、文件名或 ID"><kbd>/</kbd></div>
     <label class="sort">合集<select v-model="source"><option value="">全部来源</option><option value="loose">散装</option><option v-for="g in d.groups" :key="g.id" :value="g.id">{{g.name}}</option></select></label>
+    <label class="sort">引用<select v-model="reference"><option value="">全部</option><option value="linked">当前合集引用</option><option value="unreferenced">无当前引用</option><option value="review">身份或文件待核对</option></select></label>
     <label class="sort">排序<select v-model="sort"><option value="recent">最近入库</option><option value="name">名称</option><option value="size">体积</option></select></label>
   </div>
+  <p v-if="reference==='unreferenced'" class="hint">{{subset.length}} 个文件 · 主归档合计 {{size(subset.reduce((n,f)=>n+f.size,0))}}。仅统计本地当前清单，历史修订或手动安装仍可能需要这些文件。此处不删除归档。</p>
   <Shelf v-if="showShelf" :files="subset"/>
   <template v-else>
   <div id="status-chips" class="chips" role="group" aria-label="按状态筛选">
@@ -127,7 +141,13 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
             <strong>{{f.identityState==='confirmed'?'身份已确认':f.identityState==='legacy'?'旧索引':'待核实'}}</strong> · {{f.author||'作者未知'}} · {{f.gameName}} · 索引 ID {{f.mod_id}} / {{f.file_id}}
             <p>{{f.evidence}}</p><p>{{f.summary||'暂无简介'}}</p><p>{{time(f.downloaded_at)}} · {{f.copies}} 份副本 · {{f.sizeCheck?.verdict==='match'?'大小一致':f.sizeCheck?.verdict==='mismatch'?'大小不符':f.integrity?.label}} · Nexus 大小 {{size(f.sizeCheck?.nexus_bytes||0)}}</p>
             <h3>本地副本</h3><p v-for="p in f.paths||[f.path]" :key="p">{{p}}</p>
-            <span v-for="tag in f.sourceCollections" class="tag" :key="tag.id">{{tag.name}}</span>
+            <h3>合集引用</h3>
+            <button v-if="f.referenceState==='review'&&f.status==='present'" :disabled="d.busy>0" @click="compareLocal(f)">与本地已确认归档比对</button>
+            <p v-if="comparison" role="status">{{comparison}}</p>
+            <p v-if="f.referenceState==='review'">身份或文件状态待核对，未纳入无引用统计。</p>
+            <p v-else-if="!f.currentReferences?.length">当前已导入的清单没有引用此文件。</p>
+            <p v-for="tag in f.currentReferences" :key="tag.id">{{tag.name}} · 当前修订 {{tag.revision}}</p>
+            <p v-for="tag in f.historicalReferences" :key="tag.id+'#'+tag.revision">{{tag.name}} · 历史修订 {{tag.revision}} 仍需此文件</p>
             <div class="toolbar"><a v-if="url(f)" :href="url(f)" target="_blank" rel="noreferrer">{{f.sizeCheck?.verdict==='mismatch'?'重新下载':'在 Nexus 打开'}}</a>
               <button @click="act('index/identify',f)">识别来源</button>
               <button v-if="f.nexusPage&&['confirmed','legacy'].includes(f.identityState||'')" :disabled="d.busy>0" @click="act('meta/enrich',f)">从 Nexus 补全资料</button>

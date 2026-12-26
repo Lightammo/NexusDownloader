@@ -8,15 +8,67 @@ internal sealed partial class Router
         FROM collection_file_links WHERE collection_id NOT IN (SELECT id FROM collection_meta) GROUP BY collection_id
         ORDER BY updated_at DESC
         """);
-    private object Manifest(JsonObject b)
+    private JsonObject Snapshot(JsonObject meta)
+    {
+        var id=Text(meta,"id");
+        return Obj(new {
+            id, name=Text(meta,"name"),slug=Text(meta,"slug"),gameDomain=Game(meta),gameId=Text(meta,"game_id"),
+            revision=Num(meta,"revision"),revisionId=Text(meta,"revision_id"),totalSize=Num(meta,"total_size"),pageUrl=Page(Obj(new {page=Text(meta,"page_url")})),
+            items=Rows("SELECT * FROM collection_files WHERE collection_id=$0 ORDER BY rowid",id).Select(f=>new {
+                gameDomain=Game(f),modId=Mod(f),fileId=FileId(f),uri=Filename(f),modName=Text(f,"mod_name"),
+                version=Text(f,"version"),author=Text(f,"author"),sizeBytes=Num(f,"size_bytes"),optional=Num(f,"optional")==1
+            })
+        });
+    }
+    private void SaveRevision(JsonObject? meta)
+    {
+        if (meta==null || Num(meta,"revision")<=0) return;
+        Run("INSERT OR IGNORE INTO revision_history VALUES($0,$1,$2)",Text(meta,"id"),Num(meta,"revision"),Snapshot(meta).ToJsonString());
+    }
+    private JsonObject Historical(JsonObject b)
+    {
+        var row=One("SELECT manifest FROM revision_history WHERE collection_id=$0 AND revision=$1",Required(Text(b,"collectionId")),Num(b,"revision"));
+        if(row==null) throw new ArgumentException("未找到历史修订");
+        return JsonNode.Parse(Text(row,"manifest"))!.AsObject();
+    }
+    private object RestoreRevision(JsonObject b)
+    {
+        var manifest=Historical(b);
+        manifest["previousUpdate"]=Num(b,"previousUpdate",-1);
+        return Manifest(manifest);
+    }
+    private object Manifest(JsonObject b,bool background=false)
     {
         var meta = b["collection"] ?? b;
         var game = Game(meta);
         var id = Text(meta, "slug") != "" ? Folder(meta) : Required(Text(meta, "id", "collectionId", "name"));
+        if(Text(meta,"slug")!="")
+        {
+            var prior=One("SELECT id FROM collection_meta WHERE slug=$0 AND game_domain=$1",Text(meta,"slug"),game);
+            if(prior!=null) id=Text(prior,"id");
+        }
+        var old=One("SELECT * FROM collection_meta WHERE id=$0",id);
+        if(old!=null && Game(old)!="" && Game(old)!=game) throw new ArgumentException("合集游戏不一致");
+        if(old!=null && Num(old,"revision")>0 && (background || !b.ContainsKey("previousUpdate")))
+        {
+            if(background || Num(old,"revision")==Num(meta,"revision"))
+                return new {ok=true,id,collectionId=id,total=Num(old,"mod_count"),revision=Num(old,"revision"),unchanged=true};
+            throw new ArgumentException("已有其他修订，请先在工作台比较并确认切换");
+        }
         var items = b["items"] as JsonArray ?? b["files"] as JsonArray ?? throw new ArgumentException("缺少合集文件列表");
         if (b.ContainsKey("previousUpdate") && Num(One("SELECT updated_at FROM collection_meta WHERE id=$0",id),"updated_at")!=Num(b,"previousUpdate"))
             throw new ArgumentException("本地合集已更新，请重新比较");
-        if (items.Count == 0) throw new ArgumentException("合集文件列表为空");
+        if (items.Count == 0 || items.Any(x=>x is not JsonObject)) throw new ArgumentException("合集文件列表为空或不完整");
+        if (old!=null && Num(old,"revision")>0 && Num(meta,"revision")<=0)
+            throw new ArgumentException("需要明确的修订编号");
+        if (old!=null && Num(old,"revision")!=Num(meta,"revision") &&
+            One("""
+                SELECT 1 FROM queue_jobs WHERE state NOT IN ('completed','cancelled','skipped','failed')
+                AND json_extract(payload,'$.collectionId')=$0 LIMIT 1
+                """,id)!=null)
+            throw new ArgumentException("此合集仍有下载任务，请完成或取消后再切换修订");
+        SaveRevision(old);
+        var stamp=Math.Max(Now,Num(old,"updated_at")+1);
         if (game!="" && Text(meta,"gameName")!="" && Text(meta,"gameId")!="")
             Run("""
                 INSERT INTO game_meta(game_domain,game_id,name,updated_at) VALUES($0,$1,$2,$3)
@@ -27,8 +79,8 @@ internal sealed partial class Router
             INSERT INTO collection_meta(id,slug,name,game_id,game_domain,revision,revision_id,mod_count,total_size,page_url,updated_at)
             VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
             ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision,revision_id=excluded.revision_id,
-              mod_count=excluded.mod_count,total_size=excluded.total_size,updated_at=excluded.updated_at
-            """, id, Text(meta, "slug"), Text(meta, "name"), Text(meta, "gameId"), game, Num(meta, "revision"), Text(meta, "revisionId"), items.Count, Num(meta, "totalSize"), Text(meta, "pageUrl"), Now);
+              mod_count=excluded.mod_count,total_size=excluded.total_size,updated_at=excluded.updated_at,page_url=excluded.page_url
+            """, id, Text(meta, "slug"), Text(meta, "name"), Text(meta, "gameId"), game, Num(meta, "revision"), Text(meta, "revisionId"), items.Count, Num(meta, "totalSize"), Page(Obj(new {page=Text(meta,"pageUrl")})), stamp);
         Run("DELETE FROM collection_files WHERE collection_id=$0", id);
         foreach (var item in items)
         {
@@ -38,13 +90,14 @@ internal sealed partial class Router
             var match = One("SELECT * FROM file_index WHERE " + Key, domain, mod, file);
             Run("""
                 INSERT OR REPLACE INTO collection_files(collection_id,collection_name,mod_id,file_id,filename,version,mod_name,updated_at,
-                  game_id,game_domain,author,size_bytes,page_url,local_mod_id,local_file_id)
-                VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+                  game_id,game_domain,author,size_bytes,page_url,local_mod_id,local_file_id,optional)
+                VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
                 """, id, Text(meta, "name"), mod, file, name, Text(item, "version"), Text(item, "modName", "name"), Now, Text(meta, "gameId"), domain,
-                Text(item, "author"), size, Text(item, "pageUrl"), Mod(match), FileId(match));
+                Text(item, "author"), size, Text(item, "pageUrl"), Mod(match), FileId(match),Flag(item,"optional")?1:0);
             Run("INSERT OR IGNORE INTO collection_file_links(collection_id,game_domain,mod_id,file_id,added_at) VALUES($0,$1,$2,$3,$4)",
                 id, match == null ? domain : Game(match), match == null ? mod : Mod(match), match == null ? file : FileId(match), Now);
         }
+        SaveRevision(One("SELECT * FROM collection_meta WHERE id=$0",id));
         return new { ok = true, id, collectionId = id, name = Text(meta, "name"), total = items.Count, imported = items.Count, revision = Num(meta, "revision") };
     }
     private List<JsonObject> Members(string id)
@@ -81,7 +134,7 @@ internal sealed partial class Router
             var inQueue = localSize<0 && active.Contains(Identity(row));
             if (inQueue) pendingCount++;
             var linked = shared.Contains(Identity(row));
-            var result = new { key = Identity(row), inQueue, linked, gameDomain = Game(row), modId = Mod(row), fileId = FileId(row), modName = Text(row, "mod_name"), author = Text(row, "author"), fileName = Filename(row), expectedSize, localSize, expectedVersion, localVersion };
+            var result = new { key = Identity(row), optional=Num(row,"optional")==1, inQueue, linked, gameDomain = Game(row), modId = Mod(row), fileId = FileId(row), modName = Text(row, "mod_name"), author = Text(row, "author"), fileName = Filename(row), expectedSize, localSize, expectedVersion, localVersion };
             if (localSize < 0) missing.Add(result);
             else if (expectedSize > 0 && expectedSize != localSize) sizeMismatch.Add(result);
             else if (expectedVersion != "" && localVersion != "" && expectedVersion.TrimStart('v') != localVersion.TrimStart('v')) versionMismatch.Add(result);
@@ -96,6 +149,7 @@ internal sealed partial class Router
             ok = true,
             name = meta == null ? id : Text(meta, "name"),
             revision = Num(meta, "revision"),
+            history=Rows("SELECT revision FROM revision_history WHERE collection_id=$0 AND revision<>$1 ORDER BY revision DESC",id,Num(meta,"revision")).Select(x=>Num(x,"revision")),
             updatedAt = Num(meta,"updated_at"),
             total = items.Count,
             sharedCount,savedBytes,pendingCount,

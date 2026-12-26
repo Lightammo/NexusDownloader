@@ -653,6 +653,7 @@
         fileId: item.fileId,
         modName: item.modName,
         author: item.author,
+        optional: !!item.optional,
         uri: item.uri,
         fileName: item.fileName,
         version: item.version,

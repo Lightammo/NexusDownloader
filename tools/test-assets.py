@@ -243,6 +243,25 @@ def run(broken,fixtures=None):
             assert reply['merged']==1 and reply['added']==1 and reply['reused']==0
             current=request('api/collections/check?id='+urllib.parse.quote(collection))
             assert current['pendingCount']==1 and len(request('api/queue')['jobs'])==2
+            request('api/queue/control',dict(id=jobs[0]['id'],action='cancel'))
+            def report():
+                return request('api/collections/check?id='+urllib.parse.quote(collection))
+            new=dict(batch,name='Renamed',revision=3,previousUpdate=current['updatedAt'],
+                     items=[dict(batch['items'][0],optional=True)])
+            assert request('api/collections/import',new)['id']==collection
+            changed=report()
+            assert changed['history']==[2] and changed['missing'][0]['optional']
+            assert request('api/meta/sync',batch)['unchanged'] and report()['revision']==3
+            restore=dict(collectionId=collection,revision=2,previousUpdate=current['updatedAt'])
+            assert len(request('api/collections/history',restore)['manifest']['items'])==2
+            try:
+                request('api/collections/restore',restore)
+                raise AssertionError('Stale restoration accepted')
+            except urllib.error.HTTPError as e:
+                assert e.code==400
+            request('api/collections/restore',dict(restore,previousUpdate=changed['updatedAt']))
+            assert report()['history']==[3] and report()['total']==2 and not report()['missing'][0]['optional']
+            print('Revision switch, optional flag, stale rollback and background sync passed')
             print('Global reuse, concurrent merge and distinct version queue passed')
             print('Collection selection, stale preview and Dropzone rejection passed')
             request('api/exit',{})

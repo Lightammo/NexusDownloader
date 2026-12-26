@@ -55,7 +55,14 @@ internal sealed partial class Router
             pending = g.Count(x => Text(x, "status") == "pending"),
             lastDownloadedAt = g.Max(x => Num(x, "downloaded_at"))
         }).OrderByDescending(g => g.total).ToArray();
-        var tags = Rows("SELECT l.*,coalesce(nullif(m.name,''),l.collection_id) name FROM collection_file_links l LEFT JOIN collection_meta m ON m.id=l.collection_id ORDER BY added_at DESC").ToLookup(Identity);
+        var tags = Rows("SELECT l.*,coalesce(nullif(m.name,''),l.collection_id) name FROM collection_file_links l LEFT JOIN collection_meta m ON m.id=l.collection_id WHERE m.id IS NULL OR EXISTS(SELECT 1 FROM collection_files f WHERE (f.collection_id,f.game_domain,f.mod_id,f.file_id)=(l.collection_id,l.game_domain,l.mod_id,l.file_id)) ORDER BY added_at DESC").ToLookup(Identity);
+        var historical=Rows("""
+            SELECT h.collection_id,m.name,h.revision,json_extract(j.value,'$.gameDomain') game_domain,
+              json_extract(j.value,'$.modId') mod_id,json_extract(j.value,'$.fileId') file_id
+            FROM revision_history h JOIN collection_meta m ON m.id=h.collection_id,
+              json_each(h.manifest,'$.items') j WHERE m.revision<>h.revision
+            """).ToLookup(Identity);
+        var refs=Rows("SELECT f.*,m.name,m.revision FROM collection_files f JOIN collection_meta m ON m.id=f.collection_id").ToLookup(Identity);
         var locations = Rows("SELECT * FROM file_locations").ToLookup(Identity);
         var meta = Rows("SELECT * FROM mod_meta ORDER BY fetched_at DESC").ToLookup(x => (Game(x), Mod(x)));
         var checks = Rows("SELECT * FROM file_size_checks").ToLookup(Identity);
@@ -76,6 +83,11 @@ internal sealed partial class Router
             row["integrity"] = Obj(new { kind = "unchecked", label = "未核对" });
             var asset = assets.GetValueOrDefault(Text(row,"path"));
             row["identityState"] = Text(asset,"decision");
+            var verified = asset!=null && Known(asset) && Identity(asset)==id &&
+                (Text(asset,"decision")=="confirmed" || !NeedsCheck(asset)) && Indexed(row);
+            row["referenceState"]=!verified ? "review" : refs[id].Any() ? "linked" : "unreferenced";
+            row["historicalReferences"]=JsonSerializer.SerializeToNode(historical[id].Select(t=>new {id=Text(t,"collection_id"),name=Text(t,"name"),revision=Num(t,"revision")}));
+            row["currentReferences"]=JsonSerializer.SerializeToNode(refs[id].Select(t=>new {id=Text(t,"collection_id"),name=Text(t,"name"),revision=Num(t,"revision")}));
             row["sourcePage"] = asset == null ? "" : Page(asset);
             row["mod_page"] = Page(row);
             row["nexusPage"] = NexusPage(row);
@@ -228,7 +240,10 @@ internal sealed partial class Router
             case "DELETE /api/visits": return new { ok = true, deleted = Run("DELETE FROM visit_log WHERE last_seen_at BETWEEN $0 AND $1", Num(b, "from"), Num(b, "to", Now)) };
             case "GET /api/meta": return new { ok = true, items = Rows("SELECT * FROM mod_meta") };
             case "GET /api/collections": return new { ok = true, collections = Collections() };
-            case "POST /api/meta/sync": case "POST /api/collections/import": return Atomic(() => Manifest(b));
+            case "POST /api/meta/sync": return Atomic(() => Manifest(b,true));
+            case "POST /api/collections/import": return Atomic(() => Manifest(b));
+            case "POST /api/collections/history": return new {ok=true,manifest=Historical(b)};
+            case "POST /api/collections/restore": return Atomic(()=>RestoreRevision(b));
             case "POST /api/collections/fill": return Route("POST /api/queue/submit",MissingBatch(b),q);
             case "GET /api/collections/check": return CheckCollection(q["id"].ToString());
             default: return ArchiveAction(route, b);

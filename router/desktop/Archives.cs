@@ -5,6 +5,36 @@ using System.Security.Cryptography;
 namespace ModTrace;
 internal sealed partial class Router
 {
+    // Read-only evidence for legacy file numbers. Only compare paths already in the index.
+    private async Task<object> CompareLocal(JsonObject body,CancellationToken token)
+    {
+        JsonObject original;
+        List<JsonObject> candidates;
+        lock(gate)
+        {
+            original=One("SELECT * FROM file_index WHERE "+Key,Game(body),Mod(body),FileId(body))
+                ?? throw new ArgumentException("索引已变化");
+            if(!Indexed(original) || !Archive(Text(original,"path"))) throw new ArgumentException("请先核对本地文件状态");
+            candidates=Rows("""
+                SELECT i.* FROM file_index i JOIN assets a ON a.path=i.path
+                WHERE i.game_domain=$0 AND i.mod_id=$1 AND i.file_id<>$2 AND i.size=$3
+                  AND a.decision='confirmed' AND i.status='present'
+                """,Game(body),Mod(body),FileId(body),Num(original,"size")).Where(Indexed).ToList();
+        }
+        var matches=new List<string>();
+        if(candidates.Count>0)
+        {
+            using var file=File.OpenRead(Text(original,"path"));
+            var hash=await SHA256.HashDataAsync(file,token);
+            foreach(var candidate in candidates)
+            {
+                using var other=File.OpenRead(Text(candidate,"path"));
+                if(file.Length==other.Length && hash.SequenceEqual(await SHA256.HashDataAsync(other,token)))
+                    matches.Add(FileId(candidate));
+            }
+        }
+        return new {ok=true,matches};
+    }
     private object ArchiveAction(string route, JsonObject b)
     {
         if (route.Contains("/api/dropzone/") || route == "GET /api/dropzone") return Zone(route, b);
@@ -99,30 +129,34 @@ internal sealed partial class Router
             query($slug:String!,$domainName:String,$revision:Int){
               collection(slug:$slug,domainName:$domainName){name game{id domainName name}}
               collectionRevision(slug:$slug,domainName:$domainName,revision:$revision){
-                id revisionNumber totalSize modFiles{file{fileId modId name detectedFileExtension version sizeInBytes uri mod{name author}}}
+                id revisionNumber totalSize modFiles{optional file{fileId modId name category detectedFileExtension version sizeInBytes uri mod{name author}}}
               }
             }
             """, new { slug, domainName = domain, revision = int.TryParse(match.Groups[3].Value, out var n) ? n : (int?)null }, true);
         var rev = data["collectionRevision"] ?? throw new ArgumentException("无法读取合集修订");
         var items = new JsonArray();
-        foreach (var file in rev["modFiles"]!.AsArray().Select(m => m?["file"]).OfType<JsonObject>())
+        foreach (var entry in rev["modFiles"]!.AsArray())
+        {
+            if (entry?["file"] is not JsonObject file || Text(file,"category")=="REMOVED")
+                throw new ArgumentException("合集包含无法读取的文件，已保留原清单。请在 Nexus 检查下架项。");
             items.Add(Obj(new
             {
                 modId = Mod(file),
                 fileId = FileId(file),
-                uri = CollectionArchive(file),
+                uri = CollectionArchive(file), optional=Flag(entry!,"optional"),
                 modName = Text(file["mod"], "name"),
                 author = Text(file["mod"], "author"),
                 version = Text(file, "version"),
                 sizeBytes = Num(file, "sizeInBytes")
             }));
+        }
         var input = Obj(new
         {
             slug,
             gameDomain = domain,
             gameId = Text(data["collection"]?["game"], "id"),
             gameName = Text(data["collection"]?["game"], "name"),
-            pageUrl = url.Split('?')[0],
+            pageUrl = match.Value,
             name = Text(data["collection"], "name"),
             revision = Num(rev, "revisionNumber"),
             revisionId = Text(rev, "id"),

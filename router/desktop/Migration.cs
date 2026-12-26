@@ -33,13 +33,13 @@ internal sealed partial class LibraryStore
             command.ExecuteNonQuery();
         }
         var version = Scalar("PRAGMA user_version");
-        if (version > 6) throw new InvalidDataException("数据库版本过高，已停止启动。");
-        if (version == 6) return;
+        if (version > 7) throw new InvalidDataException("数据库版本过高，已停止启动。");
+        if (version == 7) return;
         bool legacy = false;
         if (Scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='file_index'") > 0)
         {
             legacy = Scalar("SELECT count(*) FROM pragma_table_info('file_index') WHERE name='game_domain'") == 0;
-            var backup = path + ".pre-v6." + Guid.NewGuid().ToString("N") + ".bak";
+            var backup = path + (version==6 ? ".pre-v7." : ".pre-v6.") + Guid.NewGuid().ToString("N") + ".bak";
             using var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backup, Pooling = false }.ToString());
             target.Open();
             db.BackupDatabase(target);
@@ -79,7 +79,7 @@ internal sealed partial class LibraryStore
         if (version < 5) Execute(Script("backfill.sql"));
         Add("download_attempts", "source page collection_id decision");
         Add("download_attempts", "revision", "INTEGER NOT NULL DEFAULT 0");
-        Execute("""
+        if(version<6) Execute("""
             CREATE TABLE assets(
               path TEXT PRIMARY KEY COLLATE NOCASE, size INTEGER NOT NULL, stamp TEXT DEFAULT '',
               game_domain TEXT DEFAULT '', mod_id TEXT DEFAULT '', file_id TEXT DEFAULT '',
@@ -104,7 +104,9 @@ internal sealed partial class LibraryStore
               (SELECT path FROM file_locations GROUP BY path COLLATE NOCASE HAVING count(*)>1);
             INSERT INTO asset_media(path) SELECT path FROM assets;
             """);
-        Execute("PRAGMA user_version=6");
+        Add("collection_files","optional","INTEGER NOT NULL DEFAULT 0");
+        Execute("CREATE TABLE revision_history(collection_id TEXT,revision INTEGER,manifest TEXT NOT NULL,PRIMARY KEY(collection_id,revision))");
+        Execute("PRAGMA user_version=7");
         tx.Commit();
     }
 }
