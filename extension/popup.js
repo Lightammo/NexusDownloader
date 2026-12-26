@@ -67,18 +67,34 @@ function renderEmptyEvents(list) {
 async function renderPage(){
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true}).catch(()=>[]);
   const url = tab?.url || '';
-  const page = /^https:\/\/(www\.)?nexusmods\.com\//i.test(url)
-    ? await send({ type:'nd:pageSummary', url }) : {};
-  const title = (tab?.title || '').replace(/ at .+ Nexus.*$/i,'').trim();
+  const path = url.split(/[?#]/,1)[0];
+  const nexus = /^https:\/\/(www\.)?nexusmods\.com\//i.test(path);
+  let page = nexus ? await send({ type:'nd:pageSummary', url:path }) : {};
+  // An unpacked popup may be newer than the still-running service worker.
+  if (!page || page.error) {
+    const mod = nexus && new URL(path).pathname.match(/^\/([\w-]+)\/mods\/([1-9]\d*)\/?$/i);
+    if (!mod) {
+      $('completion').hidden = true;
+      $('pageType').textContent = 'NEXUS MODS';
+      $('pageName').textContent = '页面状态不可用';
+      $('pageHint').textContent = '请在扩展管理中重新加载 ModTrace，然后刷新页面。';
+      return;
+    }
+    const [,game,modId] = mod;
+    const result = await send({type:'nd:modtraceCheck',game,modId});
+    page = {referrer:path,gameDomain:game,modId,libraryCount:result?.ok ? result.libraryCount : null};
+  }
+  const title = (tab?.title || '').replace(/ at .+ Nexus.*$/i,'').trim()
+    .replace(/^(请稍候|Just a moment)[.…]*$/i,'');
   const progress = $('completion');
   progress.hidden = true;
   $('pageType').textContent = page.gameDomain ? page.gameDomain + (page.modId ? '  /  MOD '+page.modId : '  /  合集') : 'NEXUS MODS';
-  $('pageName').textContent = page.referrer ? title || page.gameDomain : '打开一个 Mod 或合集';
+  $('pageName').textContent = page.referrer ? title || (page.modId ? 'Mod #'+page.modId : page.gameDomain) : '打开一个 Mod 或合集';
   $('pageHint').textContent = '在 Nexus 页面查看本地收录情况，或在下方发送单条链接。';
   if (page.modId) {
     $('pageHint').textContent = Number.isInteger(page.libraryCount)
       ? (page.libraryCount ? '资源库已有 '+page.libraryCount+' 个文件，可在桌面查看详情。' : '尚未入库。选择 Manual download 下载文件。')
-      : '连接桌面应用后可查看入库状态。';
+      : '未能核对入库状态，请检查桌面连接并重新加载扩展。';
   } else if (page.collectionId) {
     const list = await chrome.tabs.sendMessage(tab.id,{type:'nd:collectionSummary'}).catch(()=>null);
     $('pageHint').textContent = '展开页面中的合集面板，读取清单后再刷新。';

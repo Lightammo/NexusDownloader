@@ -57,4 +57,10 @@ const shelves=computed(()=>{
 .meter{margin:12px 16px 0;height:4px;background:var(--field);border-radius:3px;overflow:hidden}
 .meter i{display:block;background:var(--good);height:100%}
 .blank{text-align:center;padding:10vh 5%;color:var(--muted)}
+@media(max-height:650px){
+  .art{aspect-ratio:auto;height:clamp(105px,22vh,142px)}
+  .art strong{font-size:18px;bottom:9px}
+  .facts,.meter{margin-top:8px}
+  .game-book{padding-bottom:9px}
+}
 </style>
