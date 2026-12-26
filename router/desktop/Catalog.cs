@@ -169,7 +169,7 @@ internal sealed partial class Router
             case "GET /api/health": return Health();
             case "GET /api/health/progress": return Progress();
             case "POST /api/health/retry-media": return StartCare(true,mediaOnly:true);
-            case "POST /api/health/run": return StartCare(Flag(b,"online"), hashes:Flag(b,"hashes"));
+            case "POST /api/health/run": return StartCare(Flag(b,"online"), hashes:Flag(b,"hashes"), fill:Flag(b,"fill"));
             case "POST /api/health/undo": return Undo();
             case "POST /api/health/confirm": return Confirm(b);
             case "POST /api/index/import-local": return Atomic(Import);

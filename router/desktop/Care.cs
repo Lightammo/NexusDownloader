@@ -2,10 +2,11 @@ namespace ModTrace;
 
 internal sealed partial class Router
 {
-    private object StartCare(bool online, bool automatic = false, bool hashes = false, bool mediaOnly = false)
+    private object StartCare(bool online, bool automatic = false, bool hashes = false, bool mediaOnly = false, bool fill = false)
     {
         if (caring) throw new ArgumentException("正在整理");
         var rows = Inventory(automatic);
+        if (fill) rows.RemoveAll(a=>!NeedsEnrichment(a) || !File.Exists(Text(a,"path")) || new FileInfo(Text(a,"path")).LinkTarget!=null);
         if (mediaOnly) rows.RemoveAll(a=>Cover(a)!="" && Text(a,"error")=="" && Text(a,"state")=="ready");
         caring = true;
         done = failures = 0;
@@ -19,9 +20,10 @@ internal sealed partial class Router
                 JsonObject[] history = [];
                 try { if (rows.Any(a=>!Known(a))) history = History().ToArray(); }
                 catch { lock (gate) lastError="无法读取 IDM 历史，继续使用其他证据"; }
+                var cache=new Dictionary<string,JsonNode>();
                 foreach (var a in rows)
                 {
-                    try { await Repair(a,batch,online,history,hashes && !automatic); }
+                    try { await Repair(a,batch,online,history,hashes && !automatic,cache); }
                     catch (Exception ex)
                     {
                         lock (gate)
@@ -117,8 +119,14 @@ internal sealed partial class Router
         return Path.GetFileName(path);
     }
 
-    private async Task Repair(JsonObject a,string batch,bool online,JsonObject[] history,bool hashes)
+    private async Task Repair(JsonObject a,string batch,bool online,JsonObject[] history,bool hashes,Dictionary<string,JsonNode> cache)
     {
+        async Task<JsonNode> Query(string key,string query,object variables)
+        {
+            if (cache.TryGetValue(key,out var result)) return result;
+            await Task.Delay(1000);
+            return cache[key]=await Graph(query,variables);
+        }
         var path=Text(a,"path");
         var file=new FileInfo(path);
         if (!file.Exists) throw new FileNotFoundException();
@@ -172,36 +180,49 @@ internal sealed partial class Router
                 catch { error="指纹查询失败"; }
             }
         }
-        if (online && Known(a) && (source!="Nexus" || image=="" || title=="" || author=="" || expected<=0))
+        bool verified=false;
+        if (online && Known(a) && NeedsEnrichment(a))
         {
             try
             {
-                await Task.Delay(1000);
                 var domain=Game(a);
-                var game=await Graph("query($d:String!){game(domainName:$d){id}}",new {d=domain});
+                var game=await Query(domain,"query($d:String!){game(domainName:$d){id}}",new {d=domain});
                 var gameId=int.Parse(Text(game["game"],"id"));
                 var modId=int.Parse(Mod(a));
-                await Task.Delay(1000);
-                var data=await Graph("query($ids:[CompositeIdInput!]!){legacyMods(ids:$ids){nodes{modId name author summary thumbnailUrl game{id domainName}}}}",
+                var data=await Query($"{domain}:{modId}","query($ids:[CompositeIdInput!]!){legacyMods(ids:$ids){nodes{modId name author summary thumbnailUrl game{id domainName}}}}",
                     new {ids=new[]{new {gameId,modId}}});
                 var node=data["legacyMods"]?["nodes"]?.AsArray().FirstOrDefault();
                 if (Mod(node)!=Mod(a) || Text(node?["game"],"domainName")!=domain) throw new InvalidDataException();
-                title=Text(node,"name"); author=Text(node,"author"); summary=Text(node,"summary");
                 error="";
-                if (Uri.TryCreate(Text(node,"thumbnailUrl"),UriKind.Absolute,out var u) && u.Scheme=="https" && u.IsDefaultPort &&
+                if (expected<=0 || NeedsCheck(a))
+                {
+                    var list=await Query($"files:{domain}:{modId}","query($g:ID!,$m:ID!){modFiles(gameId:$g,modId:$m){fileId sizeInBytes}}",new {g=gameId,m=modId});
+                    var bytes=Num(list["modFiles"]?.AsArray().FirstOrDefault(f=>FileId(f)==FileId(a)),"sizeInBytes");
+                    if (bytes>0) expected=bytes;
+                    verified=NeedsCheck(a) && bytes>0 && bytes==file.Length && bytes==Num(a,"size")
+                        && (Text(a,"official_mod_id")=="" || Text(a,"official_mod_id")==Mod(a))
+                        && (Text(a,"official_file_id")=="" || Text(a,"official_file_id")==FileId(a));
+                    if (NeedsCheck(a) && !verified) error="旧索引编号或大小无法核实，请人工检查";
+                }
+                if (error=="")
+                {
+                    if (Text(node,"name")!="") title=Text(node,"name");
+                    if (Text(node,"author")!="") author=Text(node,"author");
+                    if (Text(node,"summary")!="") summary=Text(node,"summary");
+                }
+                if (error=="" && (image=="" || source!="Nexus") && Uri.TryCreate(Text(node,"thumbnailUrl"),UriKind.Absolute,out var u) && u.Scheme=="https" && u.IsDefaultPort &&
                     u.UserInfo=="" && u.Host.EndsWith(".nexusmods.com",StringComparison.OrdinalIgnoreCase))
                 {
-                    await Task.Delay(1000);
-                    using var stream=await http.GetStreamAsync(u);
-                    image=CacheCover(ReadLimited(stream,4000000));
+                    if (!cache.TryGetValue(u.AbsoluteUri,out var cached))
+                    {
+                        await Task.Delay(1000);
+                        using var stream=await http.GetStreamAsync(u);
+                        cache[u.AbsoluteUri]=cached=JsonValue.Create(CacheCover(ReadLimited(stream,4000000)))!;
+                    }
+                    image=cached.ToString();
                     source="Nexus";
                 }
-                if (expected<=0)
-                {
-                    await Task.Delay(1000);
-                    var list=await Graph("query($g:ID!,$m:ID!){modFiles(gameId:$g,modId:$m){fileId sizeInBytes}}",new {g=gameId,m=modId});
-                    expected=Num(list["modFiles"]?.AsArray().FirstOrDefault(f=>FileId(f)==FileId(a)),"sizeInBytes");
-                }
+                if (error=="" && (title=="" || author=="" || summary=="")) error="Nexus 资料不完整，已保留已有内容";
             }
             catch { error="Nexus 元数据或图片请求失败，请稍后重试"; }
         }
@@ -227,6 +248,8 @@ internal sealed partial class Router
                     }
                     else
                     {
+                        if (verified)
+                            Run("UPDATE assets SET evidence=$1 WHERE path=$0",path,CheckedLegacy);
                         Run("""
                             INSERT OR IGNORE INTO collection_file_links(collection_id,game_domain,mod_id,file_id,added_at)
                             SELECT collection_id,game_domain,mod_id,file_id,$3 FROM collection_files WHERE game_domain=$0 AND mod_id=$1 AND file_id=$2

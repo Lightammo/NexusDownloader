@@ -1,4 +1,5 @@
-"""Windows isolation check. No real IDM, browser, user database, or external requests."""
+"""Isolated checks. Network disabled by default. --live-care DIR uses Nexus and copies of MHW fixtures."""
+import hashlib
 import base64
 import io
 import json
@@ -26,7 +27,38 @@ def free_port():
         return s.getsockname()[1]
 
 
-def run(broken):
+def live_care(request,downloads):
+    def hashes():
+        return {p.name:hashlib.sha256(p.read_bytes()).digest() for p in downloads.glob('*.zip')}
+    original=hashes()
+    before=request('api/health')['rows']
+    assert len(before)==4 and all(r['needsEnrichment'] for r in before)
+    def fill():
+        request('api/health/run',dict(online=True,fill=True))
+        for _ in range(240):
+            report=request('api/health')
+            if not report['caring']:
+                return report
+            time.sleep(.5)
+        raise TimeoutError('Batch did not finish')
+    report=fill()
+    assert report['done']==4 and report['failures']==1,report['lastError']
+    for row in report['rows']:
+        assert not row['page'] and row['nexusPage'] and row['decision']=='legacy'
+        if row['file_id']=='27512':
+            assert '大小不符' in row['issues'] and row['needsEnrichment']
+            assert not row['author'] and not row['summary'] and not row['image']
+        else:
+            assert not row['needsEnrichment'] and row['author'] and row['summary']
+            assert row['mediaSource']=='Nexus' and request('api/meta/image/'+row['image'])
+    assert fill()['total']==1
+    request('api/health/undo',{})
+    request('api/health/undo',{})
+    assert request('api/health')['rows']==before and original==hashes()
+    print('Live metadata, mismatch isolation, retry, batch undo and archive hashes passed')
+
+
+def run(broken,fixtures=None):
     with tempfile.TemporaryDirectory(dir=root / 'tmp') as folder:
         data = Path(folder)
         db = data / 'modtrace.db'
@@ -40,6 +72,17 @@ def run(broken):
         con.executescript('PRAGMA user_version=5; ALTER TABLE download_attempts ADD COLUMN expected INTEGER DEFAULT 0;')
         if broken:
             con.execute('CREATE TABLE assets(conflict TEXT)')
+        if fixtures:
+            for mod,fid,pattern in [('1982','27523','*-1982-3-0-1-*.zip'),('1982','29255','*-1982-4-0-*.zip'),
+                                    ('3473','30108','*15.23*-3473-*.zip'),('3473','27512',None)]:
+                dest=downloads/(fid+'.zip')
+                if pattern:
+                    dest.write_bytes(next(fixtures.rglob(pattern)).read_bytes())
+                else:
+                    with zipfile.ZipFile(dest,'w') as z:
+                        z.writestr('example.txt','deliberate size mismatch')
+                con.execute("INSERT INTO file_index(game_domain,mod_id,file_id,path,filename,size) VALUES('monsterhunterworld',?,?,?,?,?)",
+                            (mod,fid,str(dest),dest.name,dest.stat().st_size))
         con.commit()
         con.close()
         port, bridge = free_port(), free_port()
@@ -79,6 +122,11 @@ def run(broken):
             backup = sqlite3.connect(next(data.glob('*.pre-v6.*.bak')))
             assert backup.execute('pragma user_version').fetchone()[0]==5
             backup.close()
+            if fixtures:
+                live_care(request,downloads)
+                request('api/exit',{})
+                p.wait(timeout=10)
+                return
             buf=io.BytesIO()
             png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
             with zipfile.ZipFile(buf,'w') as z:
@@ -206,5 +254,8 @@ def run(broken):
                 p.wait()
 
 
-run(False)
-run(True)
+if sys.argv[2:3]==['--live-care']:
+    run(False,Path(sys.argv[3]))
+else:
+    run(False)
+    run(True)

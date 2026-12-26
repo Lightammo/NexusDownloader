@@ -44,7 +44,7 @@ internal sealed partial class Router
             (SELECT max(size_bytes) FROM collection_files f WHERE f.game_domain=a.game_domain AND f.mod_id=a.mod_id AND f.file_id=a.file_id),0) expected,
           (SELECT image_path FROM mod_meta t WHERE t.game_domain=a.game_domain AND t.mod_id=a.mod_id
              ORDER BY game_id LIKE 'local-%',fetched_at DESC LIMIT 1) cached,
-          i.mod_name,i.author indexedAuthor
+          i.mod_name,i.author indexedAuthor,i.mod_page,i.official_mod_id,i.official_file_id
         FROM assets a LEFT JOIN asset_media m USING(path)
           LEFT JOIN download_attempts d ON d.id=a.attempt
           LEFT JOIN file_size_checks c ON (a.game_domain,a.mod_id,a.file_id)=(c.game_domain,c.mod_id,c.file_id)
@@ -53,6 +53,13 @@ internal sealed partial class Router
         """,queued ? 1 : 0);
 
     private static bool Known(JsonObject a) => Trusted(a) && Text(a,"decision") is "confirmed" or "legacy";
+    private const string CheckedLegacy = "旧索引 · Nexus 文件编号与大小一致";
+    private static bool NeedsCheck(JsonObject a) => Text(a,"decision")=="legacy" &&
+        Text(a,"evidence")!=CheckedLegacy;
+    private bool NeedsEnrichment(JsonObject a) => !Known(a) || NeedsCheck(a) ||
+        Text(a,"title","mod_name")=="" || Text(a,"author","indexedAuthor")=="" ||
+        Text(a,"summary")=="" || Cover(a)=="" || Text(a,"mediaSource")!="Nexus" ||
+        Text(a,"error")!="" || Num(a,"expected")<=0;
     private static string Cover(JsonObject a)
     {
         var dir = Path.Combine(DataDir,"meta");
@@ -85,8 +92,12 @@ internal sealed partial class Router
             var issues = new List<string>();
             if (file.Exists && Text(a,"stamp")!="" && (file.LinkTarget!=null || Stamp(file.FullName)!=Text(a,"stamp"))) issues.Add("文件已变化");
             if (!Known(a)) issues.Add("身份未确认");
+            else if (NeedsCheck(a)) issues.Add("旧身份待核对");
+            a["nexusPage"]=Known(a) ? NexusPage(a) : "";
+            a["needsEnrichment"]=file.Exists && file.LinkTarget==null && !issues.Contains("文件已变化") && NeedsEnrichment(a);
+            a["author"]=Text(a,"author","indexedAuthor");
             if (Cover(a)=="") issues.Add("缺少封面");
-            if (Text(a,"title","mod_name")=="" || Text(a,"author","indexedAuthor")=="") issues.Add("元数据不全");
+            if (Text(a,"title","mod_name")=="" || Text(a,"author","indexedAuthor")=="" || Text(a,"summary")=="") issues.Add("元数据不全");
             if (!file.Exists) issues.Add("文件缺失");
             else
             {
